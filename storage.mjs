@@ -1,0 +1,3 @@
+const db=new Promise((resolve,reject)=>{let r=indexedDB.open('control-finanzas-v2',1);r.onupgradeneeded=()=>r.result.createObjectStore('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+export async function read(key='current'){let d=await db;return new Promise((resolve,reject)=>{let r=d.transaction('state').objectStore('state').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+export async function save(value,key='current'){let d=await db;return new Promise((resolve,reject)=>{let t=d.transaction('state','readwrite');t.objectStore('state').put(value,key);t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}

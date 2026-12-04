@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 2,
+  "metadata": {
+    "id": "demo-fiction",
+    "cutoffDate": "2026-01-01",
+    "currency": "PYG",
+    "timezone": "America/Asuncion"
+  },
+  "settings": {
+    "darkMode": false,
+    "safetyBuffer": 0
+  },
+  "accounts": [
+    {
+      "id": "demo",
+      "name": "Cuenta de ejemplo",
+      "openingBalance": 1000000
+    }
+  ],
+  "incomes": {
+    "fixed": [],
+    "scheduled": [],
+    "salaryChanges": [],
+    "variableRecurring": {}
+  },
+  "recurringExpenses": [],
+  "loans": [],
+  "cards": [
+    {
+      "id": "fiction-card",
+      "name": "Tarjeta de ejemplo",
+      "bank": "Banco ficticio",
+      "brand": "Demo",
+      "creditLimit": 800000,
+      "currentDebt": 0,
+      "reportedAvailable": 800000,
+      "closingDay": 12,
+      "dueDay": 4,
+      "commercialStatus": "active",
+      "status": "verified_zero",
+      "graceConditionsVerified": true,
+      "statements": []
+    }
+  ],
+  "obligations": [],
+  "subscriptions": [],
+  "budgets": [
+    {
+      "id": "example-food",
+      "name": "Alimentación",
+      "amount": 100000,
+      "monthlyAmount": 100000,
+      "period": "2026-01",
+      "protected": true,
+      "spent": 0
+    }
+  ],
+  "goals": [],
+  "reserves": [],
+  "transactions": [],
+  "categories": [
+    "Alimentación",
+    "Transporte",
+    "Otros"
+  ],
+  "projection": {},
+  "pending": [],
+  "promotions": []
+}

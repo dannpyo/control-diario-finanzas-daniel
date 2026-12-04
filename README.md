@@ -1,2 +1,71 @@
-# control-diario-finanzas-daniel
-PWA de gestión financiera personal, tarjetas inteligentes y promociones bancarias.
+# Control Diario Finanzas Daniel · V2 (MVP)
+
+PWA estática, en español, sin backend, CDN, telemetría ni dependencias de ejecución. El código inicia vacío. Datos locales en IndexedDB por origen; el archivo de respaldo real **no pertenece a este repositorio**. El título es el único identificador de producto. La demo es ficticia.
+
+## Publicación en GitHub Pages
+1. Crear un repositorio público vacío o con README llamado `control-diario-finanzas-daniel`. Usar rama `main`.
+2. Descomprimir el ZIP de código en una carpeta separada del respaldo privado. Subir **el contenido de la carpeta**, incluida `.github/workflows/deploy.yml` y `.gitignore`. No subir el ZIP, extractos, ni el JSON privado.
+3. En GitHub: Settings > Pages > Build and deployment > Source > GitHub Actions. En Actions ejecutar `Test and deploy Pages` si no se ejecuta al hacer push. El workflow prueba el motor y publica solamente la lista explícita de recursos públicos.
+4. Abrir la URL que aparece en Settings > Pages / deployment. En Android Chrome: menú > Instalar aplicación / Añadir a pantalla de inicio. En iOS Safari: Compartir > Añadir a pantalla de inicio. La primera carga requiere internet; comprobar que el service worker terminó de instalarse antes de desconectar.
+5. Desde Inicio, Importar respaldo, seleccionar el JSON V2 privado **desde el dispositivo**, no desde GitHub. Aceptar únicamente si el saldo es el esperado. Exportar respaldo tras los primeros movimientos.
+
+## Desarrollo local
+Requiere Node 22 para pruebas, Python 3 para servidor local. No hay paso de compilación. En la carpeta pública:
+
+```sh
+node --test tests/*.test.mjs
+python -m http.server 8080
+```
+Abrir http://localhost:8080 (no `file://`; los módulos y service worker requieren origen HTTP local o HTTPS). Para publicar desde terminal, crear antes el repositorio en GitHub, clonar y copiar únicamente los archivos públicos, incluidos los ocultos:
+
+```sh
+git add .
+git diff --cached --stat
+git commit -m "MVP PWA offline V2"
+git push origin main
+```
+No ejecutar `git add .` en una carpeta que contenga archivos privados. La lista de archivos del workflow es deliberadamente restringida. Revisar también el contenido y el historial de Git, no solo el artefacto publicado.
+
+## Uso
+Inicio: saldo de apertura + movimientos reales; gastos y presupuestos; recomendaciones y simulación previa. Movimientos: históricos, ingresos, gastos, transferencias, anulación. Obligaciones: pagos totales/parciales, reservas, edición y posposición. Presupuestos: gasto real, límites, reservas. Más: deudas, objetivos, calendario, ingresos previstos, suscripciones, configuración, exportación JSON/CSV. El botón de sueldo con débitos confirmados permite ingresar el neto bancario y los débitos efectivamente realizados: no seleccionar cuotas no debitadas. Si ya registraste el ingreso bruto neto de descuentos estatales, registrar cada débito solamente una vez, por separado.
+
+## Límites y precauciones
+MVP, no asesor automatizado ni conciliación bancaria conectada. Las fechas desconocidas y cuotas estimadas deben verificarse y corregirse. La proyección usa cobros previstos y reservas de presupuesto conservadoras; no considera dichos cobros efectivo. Editar obligaciones si llega un nuevo extracto. El capital de un préstamo no se reduce automáticamente por el valor íntegro de una cuota: faltan desgloses capital/interés. No hay notificaciones de fondo garantizadas ni sincronización entre dispositivos. Los planes avanzados de amortización, simulación multianual de aumentos no confirmados, migración automática de V1, gráficos y cifrado de respaldo se dejan para una siguiente versión. Importar otro JSON V2 sustituye el estado (con confirmación y copia local anterior); no mezcla transacciones. Las modificaciones en dos pestañas simultáneas no están soportadas: usar una sola pestaña. Una reserva no es una transferencia real. El almacenamiento IndexedDB no está cifrado por la aplicación: usar bloqueo del dispositivo y proteger los respaldos. Borrar datos del navegador puede eliminar la contabilidad.
+
+## Antes del uso real
+`node --test` prueba reglas puras. Probar además la instalación, IndexedDB, exportación/reimportación y registro sin conexión en el navegador real con demo o copia aislada. Si los datos de apertura son privados, no añadir sus valores a pruebas públicas. Comprobar que el service worker controla la página y que no hay peticiones externas. Actualizar el identificador CACHE en `service-worker.js` al modificar recursos públicos; no borrar IndexedDB al actualizar. Los tests de navegador no se incluyen como automatización de este MVP.
+
+## Actualización 2.1 — tarjetas inteligentes
+- El botón Registrar gasto permite seleccionar débito, efectivo, transferencia bancaria o tarjeta específica. El importe se imputa una sola vez al presupuesto; una compra con tarjeta no modifica el efectivo. El motor deriva su reserva del saldo pendiente de cada compra, agrupado por ciclo. No crear otra reserva manual para esos ciclos. Las reservas se cubren con efectivo existente después de gastos protegidos; un déficit se muestra y nunca se considera crédito como efectivo.
+- En Más > Tarjetas inteligentes: actualizar saldo inicial/residual, crédito informado, estado, condiciones, cierre y vencimiento; confirmar extractos; registrar pagos completos/parciales, cargos y reintegros acreditados. Confirmar el saldo de apertura solo antes de registrar operaciones nuevas; después conciliar movimientos faltantes, no sobreescribir el historial. Si un extracto difiere del libro, se conserva su importe informado y se advierte la diferencia: no genera automáticamente una deuda adicional. Los ciclos calculados son estimados hasta confirmar el extracto. Los importes para evitar intereses deben verificarse con el emisor.
+- Promociones manuales, días/fechas, topes y compra mínima. El simulador compara medios y no registra gastos. El descuento directo reduce el cargo; el reintegro pendiente no aumenta saldo ni libera reserva. Los reintegros se registran una vez acreditados, vinculados a la compra, como ingreso bancario o crédito en tarjeta; no se presupone elegibilidad. El panel muestra costo neto; el presupuesto de consumo conserva el cargo original. Las alertas son internas, no notificaciones de fondo.
+- Mantiene schemaVersion 2 con campos aditivos y `promotions`; los respaldos anteriores se abren con valores faltantes sin inventar saldos. La versión 2.1 actualiza el caché conservando IndexedDB. No reemplazar un respaldo con movimientos reales posteriores por un archivo de apertura sin conservarlos. El código no migra automáticamente una base privada de apertura a otra: importar sustituye el estado previa confirmación.
+- Alcance: el MVP registra compras de cargo completo en su ciclo, no un plan automático de compras en cuotas. La estructura conserva datos de cuotas; generación de tramos y conciliación bancaria compleja se dejan para revisión posterior. Los topes y costos dependen de la información introducida. Revisar cada pago y el crédito disponible real tras liquidarlo.
+
+
+## V2.2 — catálogo promociones_v1
+
+Más → Promociones bancarias (o Configuración). Importá el archivo independiente de cada banco y confirmá la vista previa. La importación solo escribe la clave IndexedDB `promotions-catalog-v1`; las compras y acreditaciones vinculadas se conservan en el libro financiero. Nunca enviar el respaldo real al repositorio.
+
+- El catálogo utiliza IDs estables y actualizaciones parciales, no borra bancos ausentes. `capGroupId` permite compartir topes entre promociones, `accumulationPeriodId` permite reiniciar únicamente cuando el documento define un nuevo periodo. `capScope` distingue tarjeta, cuenta, cliente, banco u otro. Para ámbito cuenta, verificar la cuenta vinculada.
+- Las promociones no verificadas y condiciones faltantes aparecen como advertencias. Los reintegros esperados no aumentan efectivo ni reducen deuda. El descuento directo solo se registra si se confirma que el cargo real coincide. Para registrar sin promoción, seleccioná Sin promoción.
+- Registrá tarjetas de débito locales (banco, nombre, marca/nivel, cuenta). No se almacenan números ni credenciales. El catálogo exportado no contiene instrumentos locales ni historial; guardá tanto el catálogo como el respaldo financiero. Después de reinstalar puede ser necesario configurar de nuevo las tarjetas de débito y filtros. No cambiar los IDs de catálogo una vez usados.
+- Formulario manual básico y editor JSON para condiciones avanzadas. Los días son 0 domingo a 6 sábado, las horas HH:MM, los importes PYG enteros; los datos desconocidos son null. Los topes desconocidos no se interpretan como confirmación de ausencia de tope.
+- Las compras anteriores permanecen bajo el registro V2.1 y se pueden comparar como opciones condicionadas. No volver a importar el maestro de apertura si ya hay movimientos nuevos.
+- Indicadores mensuales/anuales desde registros nuevos: descuentos efectivos por fecha de compra, reintegros por fecha de acreditación y pendientes por cohorte de compra, costos registrados. No se presume que representen todos los costos bancarios históricos.
+- El calendario de mes muestra desde hoy hasta fin de mes; el filtro Todas incluye archivadas. El buscador utiliza coincidencia de comercio en el catálogo; no busca en Internet.
+- Pendiente: adjuntos PDF locales, extracción automática, alertas fuera de la app, cálculo automático de condiciones complejas (cuotas, acumulación, exclusiones, feriados, plazos hábiles), conciliación bancaria y migración automática de IDs de tarjetas de débito entre instalaciones. Las condiciones complejas se advierten para revisión manual.
+- Pruebas: `node --test tests/*.test.mjs`. Importación de catálogo y persistencia en navegador deben comprobarse en la instalación final.
+
+## V2.3 — Catálogo documental y reglas por modalidad
+
+- `promociones_v1` conserva la versión del esquema. `catalogRevision: "1.1"` y `requiredEngineRevision: "2.3"` anuncian las extensiones. **Actualizar la PWA a V2.3 antes de importar archivos con estas extensiones.** No cargar catálogos personalizados en el repositorio público.
+- Campos nuevos opcionales: `merchants` (nombres aceptados), `branchDirectory` (comercio → lista de sucursales), `requiresBranchConfirmation`, `eligibleDates`, `excludedDates`, `categoryAliases`, `modalities`, `processors`, `rateByModality`, `monthlyPurchaseCap` (independiente de `monthlyCap` de beneficio), `directPercent`, `directMaxPercent`, `rebateBase`, `purchaseCapBase`, `productKind`, `creditBusinessDays`, `creditBusinessHours`, `maxAdvertisedPercent`, `verificationNotes`.
+- Modalidades: `physical`, `qr`, `google_pay`, `apple_pay`, `merchant_app`, `online`. Procesadoras: `bancard_infonet`, `dinelco`, `other`. No tratar billetera como procesadora ni sumar porcentajes alternativos. `rateByModality` contiene tasas TOTALES.
+- `type: "combined"`: descuento directo separado del reintegro posterior. `percent` es la tasa de reintegro; `directPercent` es descuento fijo y `directMaxPercent` un máximo (requiere cargo real). Base desconocida `rebateBase: null` exige confirmación, sin estimar reintegro automático. `purchaseCapBase` distingue importe cargado u original; si falta se usa el original como provisión conservadora marcada, editable en el registro antes de confirmarlo. `capBenefitKind` evita consumir el tope de reintegro con descuentos directos. Un pago no es un segundo consumo.
+- Para topes por cuenta de tarjeta, configurar `cardAccountId` como alias LOCAL no identificable (ej. `cuenta-a`), igual para titular y adicionales. No es cuenta bancaria de débito. Si no se confirma, el motor advierte; no cambiar alias después de registrar compras sin conciliar el historial. Los topes estimados solo contemplan compras registradas.
+- `creditBusinessDays` y `creditBusinessHours` generan una fecha orientativa excluyendo fines de semana; no contempla feriados ni hora de corte. Confirmar fecha real manualmente. Nunca sumar reintegros esperados al saldo.
+- Los registros pendientes aparecen en el catálogo con advertencias, no como sugerencias automáticas sin condiciones. La lista de comercios no garantiza sucursales. En compras con descuento, ingresar precio antes de descuento y cotejar cargo final con comprobante; si no coincide, registrar el cargo real sin promoción o corregir la condición documentada.
+- Próximas mejoras: validación de navegador (persistencia, instalación y offline), editor visual avanzado, conciliación de consumo externo/feriados, revisión de condiciones especiales y automatización de cuotas. El módulo no sustituye términos del emisor.
+
+modalityBonusPoints es información adicional: no se vuelve a sumar a rateByModality (tasa total).

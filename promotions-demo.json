@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "promociones_v1",
+  "generatedAt": "2026-12-03",
+  "updatedAt": "2026-12-03",
+  "sources": [
+    {
+      "name": "Documento ficticio de demostración",
+      "url": null
+    }
+  ],
+  "banks": [
+    "Banco ficticio"
+  ],
+  "period": {
+    "start": "2026-12-01",
+    "end": "2026-12-31"
+  },
+  "promotions": [
+    {
+      "id": "demo-banco-comercio-202612",
+      "bank": "Banco ficticio",
+      "eligibleCards": null,
+      "eligibleBrands": [
+        "Demo"
+      ],
+      "eligibleLevels": null,
+      "merchant": "Comercio ficticio",
+      "branches": null,
+      "category": "Alimentación",
+      "description": "EJEMPLO FICTICIO. No es una oferta bancaria real.",
+      "type": "rebate",
+      "percent": 20,
+      "fixedAmount": null,
+      "minimumPurchase": 50000,
+      "perPurchaseCap": null,
+      "dailyCap": null,
+      "monthlyCap": 50000,
+      "totalCap": null,
+      "capScope": "customer",
+      "capGroupId": "demo-grupo",
+      "accumulationPeriodId": "2026-12",
+      "scopeId": null,
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "hours": null,
+      "startDate": "2026-12-01",
+      "endDate": "2026-12-31",
+      "paymentMethod": "both",
+      "wallets": null,
+      "financingConditions": null,
+      "exclusions": null,
+      "stackingConditions": null,
+      "creditDays": 15,
+      "expectedCreditDate": null,
+      "source": {
+        "name": "Documento ficticio de demostración",
+        "url": null
+      },
+      "sourcePage": null,
+      "updatedAt": "2026-12-03",
+      "verification": "pending",
+      "status": "active",
+      "noCapsConfirmed": false,
+      "conditions": null
+    }
+  ]
+}
