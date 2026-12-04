@@ -134,7 +134,8 @@ export function addMovement(s, input) {
         const purchase = s.transactions.find(x => x.id === t.purchaseId && !x.voided && !x.historical);
         const matches = cardRefund
             ? purchase?.cardAction === 'purchase' && purchase.cardId === t.cardId
-            : purchase?.promoAction === 'purchase' && !purchase.cardId;
+            : purchase?.type === 'expense' && !purchase.cardId && purchase.affectsBalance!==false
+                && (t.debitCardId ? purchase.debitCardId===t.debitCardId : purchase.promoAction==='purchase');
         if (!matches || t.date < purchase.date || t.type !== 'income'
             || (t.refundDestination !== 'bank' && !(cardRefund && t.refundDestination === 'card'))) {
             throw Error('Compra y destino válidos requeridos para el reintegro');
@@ -142,6 +143,7 @@ export function addMovement(s, input) {
         const already = s.transactions.filter(x => !x.voided && !x.historical && x.purchaseId === t.purchaseId
             && (x.cardAction === 'refund' || x.promoAction === 'refund')).reduce((n, x) => n + x.amount, 0);
         if (already + t.amount > purchase.amount) throw Error('Reintegro superior a compra');
+        if (t.debitCardId) t.accountId=purchase.accountId;
         if (t.refundDestination === 'card') {
             s.transactions.push({...t, affectsBalance: false, historical: false});
             return s;
@@ -237,7 +239,7 @@ export function recommend(s, d) {
     });
 }
 export function reserve(s,targetId,amount,name){if(!int(amount)||!amount)throw Error('Reserva inválida');if(targetId.startsWith('card-cycle:'))throw Error('Estos consumos ya tienen reserva automática');const old=s.reserves.find(r=>r.targetId===targetId&&!r.released);if(old){old.amount=amount;old.paidAtCreation=paid(s,targetId)}else s.reserves.push({id:uid(),targetId,amount,name,paidAtCreation:paid(s,targetId)});return s}
-export function undo(s,id){let t=s.transactions.find(t=>t.id===id&&!t.historical);if(!t)throw Error('Movimiento no editable');if(t.adjustment)throw Error('Registrá una nueva conciliación para corregir este ajuste');if(t.salaryBatchId){for(const entry of s.transactions.filter(x=>x.salaryBatchId===t.salaryBatchId))entry.voided=true;return s}if(t.promoAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&x.purchaseId===id))throw Error('Anulá primero el reintegro vinculado');if(t.cardAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&(x.purchaseId===id||x.cardAction==='payment'&&x.cardId===t.cardId)))throw Error('Anulá primero los pagos o reintegros vinculados');t.voided=true;return s}
+export function undo(s,id){let t=s.transactions.find(t=>t.id===id&&!t.historical);if(!t)throw Error('Movimiento no editable');if(t.adjustment)throw Error('Registrá una nueva conciliación para corregir este ajuste');if(t.salaryBatchId){for(const entry of s.transactions.filter(x=>x.salaryBatchId===t.salaryBatchId))entry.voided=true;return s}if((t.promoAction==='purchase'||t.debitCardId&&t.type==='expense')&&s.transactions.some(x=>!x.voided&&!x.historical&&x.purchaseId===id))throw Error('Anulá primero el reintegro vinculado');if(t.cardAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&(x.purchaseId===id||x.cardAction==='payment'&&x.cardId===t.cardId)))throw Error('Anulá primero los pagos o reintegros vinculados');t.voided=true;return s}
 export function importState(current,incoming){validate(incoming);if(JSON.stringify(current)===JSON.stringify(incoming))return current;return structuredClone(incoming)}
 
 export function forecast(s,d=today(),days=30,{includeExpected=true}={}){let end=addDays(d,days),v=overview(s,d),cash=balance(s)-(s.settings.safetyBuffer||0),out=[],inc=includeExpected?incomes(s,d,end):[],obs=obligations(s,end).filter(o=>o.kind!=='card_cycle'&&o.essential&&o.dueDate&&o.dueDate<=end);let budgetEvents=new Map();const charge=(date,a)=>{if(a>0&&date<=end)budgetEvents.set(date,(budgetEvents.get(date)||0)+a)};for(let m=d.slice(0,7);m<=end.slice(0,7);m=nextMonth(m)){let date=m===d.slice(0,7)?d:monthDate(m,1);for(const b of budgetView(s,date,end)){let full=Math.max(0,(b.monthlyAmount??b.amount)-spent(s,b));let now=budgetLeft(s,b);if(b.reserveAtEnd){charge(b.protectUntil&&b.protectUntil>date?b.protectUntil:date,full)}else{charge(date,now);charge(b.protectUntil&&b.protectUntil>=date?addDays(b.protectUntil,1):date,Math.max(0,full-now))}}}let standalone=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:')).reduce((n,r)=>{const o=obs.find(o=>o.id===r.targetId),b=v.budgets.find(b=>b.id===r.targetId);const provision=o?.remaining??(b?budgetLeft(s,b):0);return n+Math.max(0,effectiveReserve(s,r)-provision)},0);for(let i=0;i<=days;i++){let date=addDays(d,i);let plus=inc.filter(x=>x.date===date).reduce((n,x)=>n+x.remaining,0);let minus=obs.filter(x=>{const due=x.suggestedDate&&x.suggestedDate<x.dueDate?x.suggestedDate:x.dueDate;return(due<d?d:due)===date}).reduce((n,x)=>n+x.remaining,0)+(budgetEvents.get(date)||0);if(date===d)minus+=standalone+C.cardMetrics(s).newDebt;cash+=plus-minus;out.push({date,plus,minus,cash})}return out}

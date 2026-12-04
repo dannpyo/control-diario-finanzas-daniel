@@ -30,7 +30,7 @@ export async function snapshot(key) {
 }
 
 // The revision check and all related writes share the same IndexedDB transaction.
-export async function save(value, key, expectedRevision, {backup = false, clearBackup = false} = {}) {
+export async function save(value, key, expectedRevision, {backup = false, clearBackup = false, guard} = {}) {
     const database = await db;
     return new Promise((resolve, reject) => {
         const transaction = database.transaction('state', 'readwrite');
@@ -38,6 +38,20 @@ export async function save(value, key, expectedRevision, {backup = false, clearB
         const revisionKey = `revision:${key}`;
         const revision = store.get(revisionKey);
         let conflict = false;
+        if (guard) {
+            const related = store.get(`revision:${guard.key}`);
+            related.onsuccess=()=>{
+                if ((related.result??0)!==guard.revision) {
+                    conflict=true;
+                    transaction.abort();
+                    return;
+                }
+                if ('value' in guard) {
+                    store.put(guard.value,guard.key);
+                    store.put(guard.revision+1,`revision:${guard.key}`);
+                }
+            };
+        }
         revision.onsuccess = () => {
             if ((revision.result ?? 0) !== expectedRevision) {
                 conflict = true;
