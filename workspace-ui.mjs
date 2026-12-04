@@ -2,7 +2,7 @@ import * as E from './engine.mjs';
 import * as F from './finance.mjs';
 import {colors, displayDates as D, icon, iconNames, labelStatus as status} from './ui.mjs';
 
-import {accountTemplate, accountTemplateChoice, accountTemplates, accountFace, readCardArt} from './wallet.mjs';
+import {accountTemplate, accountTemplateChoice, accountTemplates, accountsForPanel, accountFace, readCardArt} from './wallet.mjs';
 
 const filters = [['all','Todas'],['today','Hoy'],['week','7 días'],['fortnight','15 días'],
     ['month','Este mes'],['late','Vencidas'],['paid','Pagadas']];
@@ -40,8 +40,12 @@ export function createWorkspaceUI(ctx) {
         });
     }
 
-    function accountTiles(accounts) {
-        return `<div class="account-grid">${accounts.map(a=>accountCard(a,true)).join('')}</div>`;
+    function accountTiles(accounts, showActions=false) {
+        return `<div class="account-grid">${accounts.map(a=>showActions
+            ? `<article class="account-panel-item">${accountCard(a,true)}
+                <div class="actions account-panel-actions">${btn('Editar','account-edit',a.id)}
+                    ${a.archived?'':btn('Conciliar','account-reconcile',a.id)}</div></article>`
+            : accountCard(a,true)).join('')}</div>`;
     }
 
     function transactionRow(t, id) {
@@ -55,12 +59,14 @@ export function createWorkspaceUI(ctx) {
         const s = state();
         const a = s.accounts.find(a=>a.id===accountId);
         if (!a) {
-            const ordered=F.orderedAccounts(s.accounts);
+            const ordered=accountsForPanel(s.accounts);
+            const active=ordered.filter(a=>!a.archived);
             const archived=ordered.filter(a=>a.archived);
-            return card('Cuentas',row('Saldo consolidado real',M(E.balance(s)))
-                +'<div class="actions">'+btn('Nueva cuenta','account-edit','','primary')+'</div>'
-                +accountTiles(ordered.filter(a=>!a.archived))
-                +(archived.length?`<details><summary>Cuentas archivadas</summary>${accountTiles(archived)}</details>`:''));
+            return card('Mis cuentas',`<div class="accounts-summary">
+                <div><small>Saldo consolidado real</small><strong class="num">${M(E.balance(s))}</strong></div>
+                ${btn('Nueva cuenta','account-edit','','primary')}</div>`
+                +(active.length?accountTiles(active,true):empty('Sin cuentas activas.'))
+                +(archived.length?`<details><summary>Cuentas archivadas</summary>${accountTiles(archived,true)}</details>`:''));
         }
         const totals = F.accountTotals(s,a.id,day().slice(0,7));
         const history = F.accountMovements(s,a.id);
@@ -121,17 +127,29 @@ export function createWorkspaceUI(ctx) {
         if (!o.remaining || o.status==='paid') return 'Pagada';
         return o.dueDate && o.dueDate<day() ? 'Vencida' : 'Pendiente';
     }
-    function obligationCard(o) {
+    function obligationCard(o, detail=false) {
         const state = obligationStatus(o);
         const active = state==='Pendiente' || state==='Vencida';
-        return `<article class="entry">
-            <div class="entry-heading"><span class="tile-icon">${icon(o.automatic?'transfer':o.kind==='card_cycle'?'card':'calendar')}</span>
-            <div><h3>${esc(o.name)}</h3><small>${state} · ${o.essential?'Esencial':status(o.priority||'medium')}</small></div>
-            <strong class="num">${M(active?o.remaining:o.amount)}</strong></div>
-            <div class="entry-meta"><span>${o.dueDateEstimated?'Vence (estimado)':'Vence'} <b>${esc(D(o.dueDate)||'A confirmar')}</b></span>
-            <span>Fecha sugerida <b>${esc(D(o.suggestedDate)||'Sin planificar')}</b></span></div>
-            <div class="actions">${active?btn(o.automatic?'Confirmar débito':'Pagar','pay',o.id,'primary'):''}
-            ${active&&o.kind!=='card_cycle'?btn('Reservar','reserve',o.id):''}${btn(active?'Más':'Detalle','ob-detail',o.id)}</div>
+        const editable = active && o.kind!=='card_cycle';
+        const actions = [
+            active?btn(o.automatic?'Confirmar débito':'Registrar pago','pay',o.id,'primary'):'',
+            editable?btn('Reservar','reserve',o.id):'',
+            detail?'':btn(editable?'Editar / posponer':'Detalle','ob-detail',o.id)
+        ].filter(Boolean);
+        return `<article class="entry obligation-item">
+            <div class="obligation-heading">
+                <span class="tile-icon">${icon(o.automatic?'transfer':o.kind==='card_cycle'?'card':'calendar')}</span>
+                <div class="obligation-copy">
+                    <h3>${esc(o.name)}</h3>
+                    <span class="obligation-date">${o.dueDateEstimated?'Vence (estimado)':'Vence'} <b>${esc(D(o.dueDate)||'A confirmar')}</b></span>
+                </div>
+                <div class="obligation-amount"><small>${active?'Por pagar':'Importe'}</small><strong class="num">${M(active?o.remaining:o.amount)}</strong></div>
+            </div>
+            <div class="entry-meta">
+                <span>${detail?state+' · ':''}${o.essential?'Esencial':status(o.priority||'medium')}</span>
+                ${o.suggestedDate?`<span>Fecha sugerida <b>${esc(D(o.suggestedDate))}</b></span>`:''}
+            </div>
+            ${actions.length?`<div class="actions obligation-actions${actions.length===3?' obligation-actions-three':''}">${actions.join('')}</div>`:''}
         </article>`;
     }
     function obligationsView() {
@@ -151,7 +169,7 @@ export function createWorkspaceUI(ctx) {
             const open = ['Pendiente','Vencida'].includes(obligationStatus(detail));
             const linked = state().transactions.filter(t=>t.obligationId===detail.id || t.parentObligationId===detail.id);
             return card('Detalle',btn('Todas las obligaciones','ob-list')
-                + obligationCard(detail)+row('Importe de referencia',M(detail.amount))
+                + obligationCard(detail,true)+row('Importe de referencia',M(detail.amount))
                 + (detail.automatic?row('Débito automático',D(detail.expectedDebitDate || detail.dueDate)||'Por confirmar'):'')
                 +(open?`<div class="actions">${cycle?'':btn('Editar','ob-edit',detail.id)+btn('Planificar','ob-plan',detail.id)
                     +btn('Pago histórico','ob-historical',detail.id)+btn('Vincular gasto','ob-link',detail.id)+btn('Archivar','ob-archive',detail.id)}
@@ -161,13 +179,13 @@ export function createWorkspaceUI(ctx) {
         const groups = new Map();
         for (const o of items) {
             const label = obligationStatus(o);
-            const key = (label==='Pendiente' || label==='Vencida')?`${label} · ${D(o.dueDate)||'Sin fecha'}`:label;
+            const key = label;
             if (!groups.has(key)) groups.set(key,[]);
             groups.get(key).push(o);
         }
         return card('Obligaciones','<div class="actions">'+btn('Nueva obligación','obligation','','primary')+'</div>'
             +`<div class="chips" role="group" aria-label="Filtrar obligaciones">${filters.map(([id,label])=>btn(label,'ob-filter',id,id===obligationFilter?'selected':'')).join('')}</div>`)
-            +([...groups].map(([title,os])=>card(title,os.map(obligationCard).join(''))).join('')||empty('Sin obligaciones en este filtro.'));
+            +([...groups].map(([title,os])=>card(title,os.map(o=>obligationCard(o)).join(''))).join('')||empty('Sin obligaciones en este filtro.'));
     }
 
     function goalsView() {

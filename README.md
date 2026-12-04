@@ -112,3 +112,9 @@ La PWA conserva su dirección, manifiesto, scope, base `control-finanzas-v2` y c
 - En **Ingresos previstos**, elegí una cuenta de destino al crear el cobro o desde **Cambiar destino**. La confirmación puede usar otra cuenta. El importe pasa al saldo real cuando se registra el ingreso efectivo.
 - El respaldo financiero privado conserva las preferencias de cuenta, las ilustraciones y las asignaciones de cobros. La ficha de cada cuenta muestra las tarjetas de débito vinculadas y los ingresos previstos pendientes.
 - `python3 tests/browser_accounts.py` comprueba la actualización desde la revisión `98a0cca`, las plantillas, la privacidad de importes, la confirmación de ingresos, las transferencias, la conciliación y la persistencia offline con datos ficticios.
+
+### Panel de cuentas, tarjetas y obligaciones
+
+- **Más → Cuentas** presenta el saldo consolidado y ordena primero las cuentas bancarias, luego Efectivo y Otras cuentas. El orden configurado se respeta dentro de cada grupo.
+- **Mis tarjetas** muestra crédito y débito con sus cifras correspondientes. **Cargar demostración** incluye perfiles ficticios de Eko e Itaú vinculados a cuentas de ejemplo. Los perfiles reales se conservan en el respaldo privado de promociones.
+- El flujo de obligaciones mantiene las acciones de registro, reserva y edición o reprogramación. `python3 tests/browser_ui_refresh.py` verifica esos controles, los dos respaldos y la demostración offline con perfil Samsung emulado.

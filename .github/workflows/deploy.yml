@@ -36,7 +36,7 @@ jobs:
       - name: Package only public assets
         run: |
           mkdir public
-          cp index.html style.css app.mjs engine.mjs cards.mjs finance.mjs wallet.mjs ui.mjs workspace-ui.mjs promotions.mjs promo-ui.mjs storage.mjs manifest.json service-worker.js icon-192.png icon-512.png demo.json promotions-demo.json public/
+          cp index.html style.css app.mjs engine.mjs cards.mjs finance.mjs wallet.mjs ui.mjs workspace-ui.mjs promotions.mjs promo-ui.mjs storage.mjs manifest.json service-worker.js icon-192.png icon-512.png demo.json wallet-demo.json promotions-demo.json public/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: public
