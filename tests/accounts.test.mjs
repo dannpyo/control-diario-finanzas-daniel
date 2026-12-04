@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../engine.mjs';
 import * as F from '../finance.mjs';
-import {accountTemplate} from '../wallet.mjs';
+import {accountTemplate,accountTemplateChoice,accountTemplates} from '../wallet.mjs';
 
 const date='2026-01-05';
 function book() {
@@ -15,14 +15,16 @@ function book() {
     return state;
 }
 
-test('las plantillas se pueden elegir y la variante azul de Comecipar sigue disponible',()=>{
+test('las plantillas se pueden elegir y Comecipar usa el azul institucional',()=>{
     const cases=[
-        [{name:'Banco Nacional de Fomento'},'bnf'],[{bank:'Itaú'},'itau'],[{name:'Comecipar'},'comecipar-green'],
+        [{name:'Banco Nacional de Fomento'},'bnf'],[{bank:'Itaú'},'itau'],[{name:'Comecipar'},'comecipar'],
         [{template:'comecipar'},'comecipar'],[{bank:'Continental'},'continental'],[{bank:'Eko'},'eko'],
         [{type:'cash'},'cash'],[{name:'Otra cuenta ficticia'},'generic'],[{bank:'BNF',template:'generic'},'generic']
     ];
     for(const [profile,expected] of cases) assert.equal(accountTemplate(profile),expected);
     assert.equal(accountTemplate({bank:'Otra entidad',name:'Ahorro BNF anterior'}),'generic');
+    assert.equal(accountTemplateChoice('comecipar-green'),'comecipar');
+    assert.equal(Object.hasOwn(accountTemplates,'comecipar-green'),false);
 });
 
 test('Inicio respeta orden, favoritas, visibilidad y el comportamiento de respaldos antiguos',()=>{
