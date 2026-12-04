@@ -1,4 +1,4 @@
-import {colors, icon, tone} from './ui.mjs';
+import {colors, icon, iconNames, tone} from './ui.mjs';
 
 export const cardTemplates = {
     auto:'Según banco y marca',
@@ -34,10 +34,29 @@ export function cardTemplate(card, method) {
     return 'generic';
 }
 
+export const accountTemplates = {
+    auto:'Según banco o tipo',
+    bnf:'BNF',
+    itau:'Itaú',
+    'comecipar-green':'Comecipar · verde',
+    comecipar:'Comecipar · azul',
+    continental:'Continental',
+    eko:'Eko',
+    cash:'Efectivo',
+    generic:'Genérica'
+};
+
+const accountBanks = [
+    ['bnf',/\bbnf\b|banco nacional de fomento/],['itau',/\bitau\b/],
+    ['comecipar-green',/\bcomecipar\b/],['continental',/\bcontinental\b/],['eko',/\beko\b/]
+];
+
 export function accountTemplate(account) {
-    if (account.template==='generic' || account.type==='cash') return 'generic';
-    return account.template==='comecipar' || [account.bank,account.name].some(value=>/\bcomecipar\b/.test(normalized(value)))
-        ? 'comecipar' : 'generic';
+    if (account.template==='generic') return 'generic';
+    if (account.type==='cash') return 'cash';
+    if (account.template!=='auto' && Object.hasOwn(accountTemplates,account.template)) return account.template;
+    const bank = normalized(account.bank?.trim?.() || account.name);
+    return accountBanks.find(([,pattern])=>pattern.test(bank))?.[0] || 'generic';
 }
 
 export function debitActivity(transactions, id) {
@@ -98,11 +117,12 @@ const designs = {
             .map(x=>`<circle cx="${x}" cy="${y}" r="1.25"/>`).join('')).join('')+'</g>',
     'itau-debit':'<path class="motif-primary" d="m120 0 39 18v37l-39-18-35 16V17zM103 57l35-17 21 11v34l-21-10-35 17Z"/><path class="motif-light" d="m159 66-42 22 23 12h19z"/>',
     'eko-debit':'<path fill="#1554b0" d="M127 0h33v40l-33-15Z"/><circle fill="#f2c343" cx="149" cy="47" r="16"/><path fill="#e95055" d="m143 62 17 11v27h-17l-20-21z"/><path fill="#194993" d="m0 91 42 9H0z"/>',
+    'account-bnf':'<g class="motif-line" fill="none" stroke-width="1.1"><path d="M85 105C79 64 146 58 137-4M98 105c-7-30 58-42 56-110M113 105c-4-18 34-36 47-56"/><circle cx="129" cy="42" r="3"/><circle cx="141" cy="61" r="2"/></g>',
     comecipar:'<g class="motif-line" fill="none" stroke-width=".7"><path d="M159 17h-21l-12 12h-19l-13 13H78M159 27h-17l-16 17h-17L97 55H77M159 41h-15l-15 16h-13l-12 13H84m75-17h-9l-25 26h-22L90 93H63M159 70h-11l-17 17h-17l-14 13M79 55H58L45 68H18L6 81H0M61 76H46L28 95H0M131 4h-17l-11 11H84m59-9-19 14h-14"/><circle cx="78" cy="42" r="2"/><circle cx="84" cy="70" r="2"/><circle cx="63" cy="93" r="2"/><circle cx="61" cy="76" r="2"/><circle cx="84" cy="15" r="2"/></g>'
 };
 const motif = key => designs[key] ? `<svg class="wallet-motif" aria-hidden="true" viewBox="0 0 159 100" preserveAspectRatio="none">${designs[key]}</svg>` : '';
 const chip = '<svg class="wallet-chip" aria-hidden="true" viewBox="0 0 36 28"><rect x="1" y="1" width="34" height="26" rx="5" fill="#f1c879" stroke="#8a6128"/><path d="M2 9h9l4 4v13m20-17h-9l-4 4v13M2 18h9l4-4m20 4h-9l-4-4M15 2v7m7-7v7" fill="none" stroke="#947042"/></svg>';
-const contactless = '<svg class="wallet-contact" aria-hidden="true" viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 9q3 3 0 6m4-9q5 6 0 12m4-15q8 9 0 18m4-20q10 11 0 22"/></svg>';
+const contactless = '<svg aria-hidden="true" viewBox="0 0 22 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 9q3 3 0 6m4-9q5 6 0 12m4-15q8 9 0 18m4-20q10 11 0 22"/></svg>';
 function brandMark(card, template, esc) {
     const brand = normalized(card.brand);
     if (brand.includes('mastercard') || !brand && ['basa-mastercard','continental-classic','itau-debit','eko-debit'].includes(template)) {
@@ -129,14 +149,31 @@ export function walletFace(card, {esc, method='credit', action, detail, accessib
         :`<div class="${css}">${body}</div>`;
 }
 
-export function comeciparFace(account, {esc, M, amount, label, clickable=false}) {
-    const infonet = account.network===null?false:[account.network,account.processor,account.paymentNetwork].some(x=>normalized(x).includes('infonet'));
-    const body=`${motif('comecipar')}<span class="wallet-bank">Comecipar</span>
-        <span class="wallet-type">${esc(label)}</span><span class="wallet-symbols">${chip}${contactless}</span>
-        <span class="wallet-alias"><strong>${esc(account.name)}</strong><small>Saldo disponible</small></span>
-        <span class="wallet-footer"><b class="num">${M(amount)}</b>${infonet?'<span class="wallet-label">Infonet</span>':''}</span>`;
-    return clickable?`<button aria-label="${esc(account.name)}" class="wallet-face wallet-comecipar" data-act="account-detail" data-id="${esc(account.id)}">${body}</button>`
-        :`<div class="wallet-face wallet-comecipar">${body}</div>`;
+const accountMotifs = {
+    bnf:'account-bnf', itau:'itau-debit', continental:'continental-classic', eko:'eko-debit',
+    comecipar:'comecipar','comecipar-green':'comecipar'
+};
+
+export function accountFace(account, {esc, M, name, amount, label, reconciliation, updated, clickable=false}) {
+    const template = accountTemplate(account);
+    const come = template==='comecipar' || template==='comecipar-green';
+    const bank = account.bank?.trim?.() || (come?'Comecipar':template==='generic'?'Cuenta':accountTemplates[template]);
+    const infonet = come && account.network!==null
+        && [account.network,account.processor,account.paymentNetwork].some(x=>normalized(x).includes('infonet'));
+    const art = safeCardArt(account.artwork);
+    const custom = Object.hasOwn(colors,account.color) && (account.colorMode==='custom' || template==='generic');
+    const brandIcon = Object.hasOwn(iconNames,account.icon)?account.icon:template==='cash'?'wallet':'bank';
+    const body = `${motif(accountMotifs[template])}${art?`<img class="wallet-art" alt="" src="${esc(art)}">`:''}
+        <span class="account-brand">${icon(brandIcon)} <span>${esc(bank)}</span></span>
+        <span class="account-type">${esc(label)}</span>
+        <span class="account-alias">${esc(name)}${account.favorite?` <span class="account-star" aria-label="Favorita">★</span>`:''}</span>
+        <strong class="num account-balance">${M(amount)}</strong>
+        ${template==='comecipar'? `<span class="account-symbols">${chip}${contactless}</span>`:''}
+        <span class="account-caption">${esc(reconciliation)}${infonet?' · Infonet':''}</span>
+        <span class="account-caption">Actualizada ${esc(updated||'sin fecha')}</span>`;
+    const css = `account-face account-skin-${template} tone-${tone(account.color)}${come?' wallet-comecipar':''}${custom?' account-custom-color':''}${art?' account-has-art':''}`;
+    return clickable?`<button class="${css}" data-act="account-detail" data-id="${esc(account.id)}">${body}</button>`
+        :`<div class="${css}">${body}</div>`;
 }
 
 export function assertUnusedCard(book, card, method) {

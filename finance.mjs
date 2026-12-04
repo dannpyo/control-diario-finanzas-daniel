@@ -5,6 +5,42 @@ export const isAmount = value => Number.isSafeInteger(value) && value >= 0;
 export const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && Number.isFinite(Date.parse(value)) && E.addDays(value, 0) === value;
 
+export const accountLabel = account => account?.alias?.trim?.() || account?.name || 'Cuenta';
+
+export function orderedAccounts(accounts) {
+    const order = a=>Number.isSafeInteger(a.displayOrder) && a.displayOrder>=0 ? a.displayOrder : Infinity;
+    return [...accounts].sort((a,b)=>order(a)-order(b));
+}
+
+export function homeAccounts(accounts) {
+    const visible = orderedAccounts(accounts).filter(a=>!a.archived && a.showOnHome!==false);
+    const favorites = visible.filter(a=>a.favorite===true);
+    return favorites.length ? favorites : visible.slice(0,3);
+}
+
+export function accountPosition(book, account, date) {
+    const real = E.accountBalance(book,account.id);
+    const lastMovement = accountMovements(book,account.id).find(t=>!t.historical && !t.voided && t.affectsBalance!==false);
+    const lastReconciliation = account.reconciliation;
+    const updated = [book.metadata.cutoffDate,account.updatedAt,lastMovement?.date,lastReconciliation?.date]
+        .filter(validDay).sort().at(-1);
+    const reconciled = lastReconciliation?.date===date && real===lastReconciliation.reported;
+    return {real,updated,reconciled};
+}
+
+export function assignIncomeDestination(book, id, accountId, date) {
+    const pending = E.incomes(book,date,E.addDays(date,62),{includePending:true}).some(i=>i.id===id);
+    if (!pending) throw Error('El ingreso previsto ya no está pendiente');
+    if (accountId && !book.accounts.some(a=>a.id===accountId && !a.archived)) throw Error('Elegí una cuenta activa');
+    const next = structuredClone(book);
+    const scheduled = next.incomes.scheduled.find(i=>i.id===id);
+    if (scheduled) {
+        scheduled.accountId=accountId||null;
+        if (next.incomes.accountTargets && Object.hasOwn(next.incomes.accountTargets,id)) delete next.incomes.accountTargets[id];
+    } else next.incomes.accountTargets={...next.incomes.accountTargets,[id]:accountId||null};
+    return next;
+}
+
 export function reconcile(book, accountId, amount, date, note = '') {
     const account = book.accounts.find(a => a.id === accountId);
     if (!account || !isAmount(amount) || !validDay(date) || date < book.metadata.cutoffDate
