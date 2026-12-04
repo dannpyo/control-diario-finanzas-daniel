@@ -16,17 +16,29 @@ export function cardMetrics(s){let cards=s.cards.map(c=>({...c,...cardLedger(s,c
 export function preparePurchase(s,t){let c=s.cards.find(c=>c.id===t.cardId);if(!c)throw Error('Tarjeta no encontrada');let cy=cycle(c,t.date);return {...t,type:'expense',cardAction:'purchase',affectsBalance:false,cardCycle:cy.cycle,cardDueDate:cy.due,cardClosingDate:cy.closing};}
 export function purchaseWarnings(s,t){let c=s.cards.find(c=>c.id===t.cardId),l=cardLedger(s,c),w=[];if(c.currentDebt==null||c.status==='settlement_paid_residual_pending'||l.oldDebt>0||c.commercialStatus!=='active'||!c.graceConditionsVerified)w.push('Verificá saldo residual, estado y condiciones para evitar intereses antes de usar esta tarjeta.');if(t.amount>l.available||(c.reportedAvailable==null||t.amount>c.reportedAvailable))w.push('Crédito disponible insuficiente o no confirmado.');return w;}
 export function promotionQuote(p,amount,date,category,s=null){let recorded=s&&p?live(s).filter(t=>t.promotionId===p.id&&t.cardAction==='purchase'&&t.date.slice(0,7)===date.slice(0,7)).reduce((n,t)=>n+(t.discountAmount||0)+(t.expectedRefund||0),0):0;let valid=p&&p.status==='active'&&(!p.startDate||date>=p.startDate)&&(!p.endDate||date<=p.endDate)&&(!p.category||p.category===category)&&(!p.days?.length||p.days.includes(new Date(date+'T12:00:00Z').getUTCDay()))&&amount>=(p.minimumPurchase||0);let benefit=valid?Math.max(0,Math.min(Math.floor(amount*p.percent/100),p.perPurchaseCap??Infinity,p.monthlyCap==null?Infinity:Math.max(0,p.monthlyCap-(p.accumulatedMonth===date.slice(0,7)?p.accumulatedBenefit||0:0)-recorded))):0;return {benefit,charge:p?.type==='discount'?amount-benefit:amount,final:amount-benefit,valid:!!valid}}
-export function statementRemaining(s, card, statement) {
-    if (statement?.requiredPayment == null) return null;
+export function paymentsSinceStatement(s, card, statement) {
+    if (!statement) return 0;
     const payments = live(s).filter(t => t.cardAction === 'payment' && t.cardId === card.id
         && (t.obligationId === card.id || t.parentObligationId === card.id
             || t.obligationId === `card-cycle:${card.id}:${statement.cycle}`));
-    const sinceConfirmation = payments.filter(t => Array.isArray(statement.existingPaymentIds)
+    return payments.filter(t => Array.isArray(statement.existingPaymentIds)
         ? !statement.existingPaymentIds.includes(t.id)
-        : t.date > statement.confirmedAt);
-    return Math.max(0, statement.requiredPayment - sinceConfirmation.reduce((sum, t) => sum + t.amount, 0));
+        : t.date > statement.confirmedAt).reduce((sum,t)=>sum+t.amount,0);
 }
 
+export function statementRemaining(s, card, statement) {
+    return statement?.requiredPayment == null ? null
+        : Math.max(0,statement.requiredPayment-paymentsSinceStatement(s,card,statement));
+}
+
+export function minimumStatus(s, card, statement) {
+    if (statement?.minimumCoveredAtOpening) return {label:'Cubierto antes de la apertura',amount:0};
+    if (cardLedger(s,card).debt === 0) return {label:'Sin deuda pendiente',amount:0};
+    if (statement?.minimumPayment == null) return {label:'Solo referencia histórica',amount:null};
+    const rest = Math.max(0,statement.minimumPayment-paymentsSinceStatement(s,card,statement));
+    const reconcile = rest > cardLedger(s,card).debt;
+    return {label:reconcile?'Extracto por conciliar':rest?'Pendiente de cubrir':'Mínimo cubierto',amount:rest,reconcile};
+}
 export function verifiedCyclePayment(s, obligation) {
     const card = s.cards.find(c => c.id === obligation.cardId);
     const month = obligation.id.split(':').at(-1);

@@ -75,3 +75,24 @@ modalityBonusPoints es información adicional: no se vuelve a sumar a rateByModa
 - En **Más → Promociones bancarias → Respaldo privado de promociones** podés guardar el catálogo, los instrumentos de débito y el historial local. En una instalación nueva, restaurá primero el respaldo financiero para recuperar las cuentas asociadas. La exportación documental sigue separada.
 - Si otra pestaña guardó cambios, recargá antes de repetir la operación. La aplicación conserva los cambios de la pestaña que guardó primero.
 - Ejecutá `node --test tests/*.test.mjs` para validar el motor. Con Chromium y Playwright para Python instalados, ejecutá `python3 tests/browser_smoke.py` para probar la ruta de proyecto, el flujo ficticio en móvil y escritorio, los respaldos y la actualización offline. La instalación en un Android físico requiere una comprobación manual.
+
+## Actualización V2.4
+
+La PWA conserva su dirección, manifiesto, scope, base `control-finanzas-v2` y catálogo `promotions-catalog-v1`. V2.4 lee los respaldos con `schemaVersion: 2` y guarda los nuevos campos al usar cada función. El primer arranque no ejecuta una migración de datos. Los identificadores, movimientos históricos o anulados y campos adicionales se conservan. Las preferencias de apariencia se guardan localmente.
+
+### Actualizar y recuperar
+
+1. Antes de actualizar en Android, guardá el JSON desde **Más → Respaldos**. En **Promociones bancarias → Respaldo privado de promociones**, exportá también el catálogo, los instrumentos de débito y su historial.
+2. Abrí la app con conexión después del despliegue. Cerrala y volvé a abrirla cuando termine de cargar la nueva versión. El encabezado debe mostrar **V2.4**. Confirmá el saldo, un movimiento conocido y el catálogo antes de registrar operaciones nuevas.
+3. Si falla la actualización, conservá la instalación y los datos del sitio. Volvé a abrir con conexión para que el service worker reintente. Si la contabilidad del dispositivo requiere restauración, exportá primero una copia del estado actual. Importá el respaldo financiero, verificá el saldo y restaurá después el catálogo privado. La aplicación guarda en IndexedDB la contabilidad inmediatamente anterior a cada reemplazo. El botón **Restaurar respaldo anterior** recupera esa versión mientras siga disponible en el mismo dispositivo.
+
+### Operaciones nuevas
+
+- **Cuentas → Conciliar** compara el saldo informado con el saldo calculado a la fecha ingresada. La diferencia se registra como un ajuste explícito y queda fuera de los totales de ingresos y egresos.
+- **Obligaciones → Más** permite planificar una fecha sugerida aparte del vencimiento, vincular un gasto existente o registrar un pago previo al corte. Usá pagos históricos solo cuando ya estén reflejados en los saldos de apertura.
+- **Movimientos → Editar** conserva el identificador y las versiones anteriores. Los movimientos de tarjeta, promociones y suscripciones permiten corregir descripción, categoría y presupuesto. Sus importes y vínculos requieren el flujo contable que corresponda. Los lotes de salario y débitos se pueden anular en conjunto.
+- **Suscripciones** permite confirmar renovaciones y registrar sus cargos. La planificación de renovaciones se activa al editar una suscripción anterior. Revisá las provisiones existentes antes de activarla. Las cuotas históricas de tarjeta y los cargos ya registrados se conservan al cancelar.
+
+### Verificación
+
+`node --test tests/*.test.mjs` ejecuta las pruebas financieras. Con Chromium y Playwright para Python instalados, `python3 tests/browser_smoke.py` prueba el flujo de promociones y los respaldos. `python3 tests/browser_v24.py` usa el commit V2.3 `92ba959` del historial Git y prueba la actualización de la PWA al mismo origen. Incluye comprobaciones en 320, 360, 390, 412, 430 y 1280 px con texto normal y grande. Ambos scripts usan exclusivamente fixtures ficticios.

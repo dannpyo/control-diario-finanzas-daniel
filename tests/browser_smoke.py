@@ -59,8 +59,8 @@ def amount(text):
 
 
 def balance(page, expected):
-    expect(page.locator("#balance")).to_be_visible()
-    assert amount(page.locator("#balance").inner_text()) == expected
+    digits = f"{expected:,}".replace(",", r"[.,\s]")
+    expect(page.locator("#balance")).to_have_text(re.compile(rf"^{digits}\s*₲$"))
 
 
 def application_checks(browser, url, site):
@@ -140,6 +140,7 @@ def application_checks(browser, url, site):
     page.locator("#f-description").fill("<img src=x> Compra ficticia")
     page.locator("#f-method").select_option("card:fiction-card")
     page.locator("#f-promo").select_option(promo["id"])
+    page.locator(".payment-details summary").click()
     page.locator("#f-merchant").fill(promo["merchant"])
     page.locator("#f-branch").fill("Centro ficticio")
     page.locator("#f-modality").select_option("qr")
@@ -147,7 +148,8 @@ def application_checks(browser, url, site):
     submit(page)
     balance(page, 1000000)
     assert amount(page.locator("#safe").inner_text()) == 700000
-    click(page, "cards")
+    click(page, "tab", "Tarjetas")
+    click(page, "card-detail", "fiction-card")
     click(page, "pay")
     page.locator("#f-amount").fill("100000")
     submit(page)
@@ -158,7 +160,9 @@ def application_checks(browser, url, site):
     balance(page, 950000)
 
     click(page, "tab", "Más")
+    click(page, "tab", "Respaldos")
     book = export_json(page, "export")
+    click(page, "tab", "Más")
     assert [t["amount"] for t in book["transactions"]] == [250000, 100000, 50000]
     click(page, "promos")
     click(page, "promo-debit")
@@ -204,9 +208,9 @@ def application_checks(browser, url, site):
     context.set_offline(False)
     worker = site / "service-worker.js"
     source = worker.read_text()
-    worker.write_text(source.replace("prefix + '5'", "prefix + 'smoke-update'"))
+    worker.write_text(source.replace("prefix + '6'", "prefix + 'smoke-update'"))
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':5')))")
+    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':6')))")
     page.reload()
     balance(page, 940000)
     click(page, "tab", "Más")

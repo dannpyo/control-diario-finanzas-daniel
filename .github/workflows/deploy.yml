@@ -14,8 +14,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - run: node --test tests/*.test.mjs
@@ -31,14 +31,14 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v6
       - name: Package only public assets
         run: |
           mkdir public
-          cp index.html style.css app.mjs engine.mjs cards.mjs promotions.mjs promo-ui.mjs storage.mjs manifest.json service-worker.js icon-192.png icon-512.png demo.json promotions-demo.json public/
-      - uses: actions/upload-pages-artifact@v3
+          cp index.html style.css app.mjs engine.mjs cards.mjs finance.mjs ui.mjs workspace-ui.mjs promotions.mjs promo-ui.mjs storage.mjs manifest.json service-worker.js icon-192.png icon-512.png demo.json promotions-demo.json public/
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: public
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: deployment
