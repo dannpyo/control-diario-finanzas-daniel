@@ -118,3 +118,10 @@ La PWA conserva su dirección, manifiesto, scope, base `control-finanzas-v2` y c
 - **Más → Cuentas** presenta el saldo consolidado y ordena primero las cuentas bancarias, luego Efectivo y Otras cuentas. El orden configurado se respeta dentro de cada grupo.
 - **Mis tarjetas** muestra crédito y débito con sus cifras correspondientes. **Cargar demostración** incluye perfiles ficticios de Eko e Itaú vinculados a cuentas de ejemplo. Los perfiles reales se conservan en el respaldo privado de promociones.
 - El flujo de obligaciones mantiene las acciones de registro, reserva y edición o reprogramación. `python3 tests/browser_ui_refresh.py` verifica esos controles, los dos respaldos y la demostración offline con perfil Samsung emulado.
+
+### Buscador de promociones
+
+- **Promociones bancarias** busca por comercio, banco, rubro, producto, sucursal y palabras clave mientras escribís. Los filtros de fecha, banco, tarjeta, categoría y subcategoría se pueden combinar. **Este mes** muestra las promociones con alguna fecha disponible desde hoy hasta fin de mes.
+- Las categorías visuales se derivan del catálogo. **Corregir clasificación**, dentro del detalle de una promoción, guarda la corrección en el respaldo privado y conserva la categoría original del catálogo documental.
+- El comparador usa un importe y una fecha de compra. Los descuentos y reintegros se muestran por separado. Las estimaciones que pueden ordenarse por ahorro consideran los topes, la compatibilidad, la vigencia y la liquidez registrada.
+- `python3 tests/browser_promo_search.py` comprueba la actualización del catálogo, la búsqueda sin acentos, el comparador y la persistencia offline con datos ficticios. Las herramientas de importación, exportación y respaldo privado están en **Administración del catálogo**.

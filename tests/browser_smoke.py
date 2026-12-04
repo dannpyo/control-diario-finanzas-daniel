@@ -36,7 +36,15 @@ def upload(page, selector, value):
     )
 
 
+def open_promo_admin(page):
+    admin = page.locator("#promo-admin")
+    if admin.count() and not admin.evaluate("element => element.open"):
+        admin.locator(":scope > summary").click()
+
+
 def click(page, action, identifier=None):
+    if action in {"promo-export","promo-import","promo-debit","promo-history","promo-private-export"}:
+        open_promo_admin(page)
     selector = f'[data-act="{action}"]'
     if identifier:
         selector += f'[data-id="{identifier}"]'
@@ -115,8 +123,8 @@ def application_checks(browser, url, site):
     page.locator("#f-merchant").fill("Comercio ficticio")
     page.locator("#f-branch").fill("Centro")
     submit(page)
-    expect(page.locator("main")).to_contain_text("Comercio ficticio · Banco ficticio")
-    expect(page.locator("main")).not_to_contain_text("Otro comercio ficticio · Banco adicional ficticio")
+    expect(page.locator(".promo-result").filter(has_text="Comercio ficticio")).to_have_count(1)
+    expect(page.locator(".promo-result").filter(has_text="Otro comercio ficticio")).to_have_count(0)
 
     click(page, "simulate")
     page.locator("#f-amount").fill("250000")
@@ -169,6 +177,7 @@ def application_checks(browser, url, site):
     page.locator("#f-name").fill("Débito ficticio")
     page.locator("#f-bank").fill("Banco ficticio")
     submit(page)
+    open_promo_admin(page)
     page.get_by_text("Respaldo privado de promociones", exact=True).click()
     private = export_json(page, "promo-private-export")
     assert len(private["catalog"]["history"]) == 2
@@ -208,13 +217,14 @@ def application_checks(browser, url, site):
     context.set_offline(False)
     worker = site / "service-worker.js"
     source = worker.read_text()
-    worker.write_text(source.replace("prefix + '10'", "prefix + 'smoke-update'"))
+    worker.write_text(source.replace("prefix + '11'", "prefix + 'smoke-update'"))
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':10')))")
+    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':11')))")
     page.reload()
     balance(page, 940000)
     click(page, "tab", "Más")
     click(page, "promos")
+    open_promo_admin(page)
     page.get_by_text("Respaldo privado de promociones", exact=True).click()
     assert export_json(page, "promo-private-export") == private
     assert not errors, errors

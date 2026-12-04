@@ -82,7 +82,7 @@ def run(browser, url, site, screenshots, samsung):
     for filename in asset_list():
         shutil.copy(ROOT / filename,site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':10'))&&!keys.some(k=>k.endsWith(':9')))")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':11'))&&!keys.some(k=>k.endsWith(':9')))")
     context.set_offline(True)
     page.reload()
     balance(page,1000000)
