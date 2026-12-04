@@ -1,0 +1,8 @@
+*PRIVADO*
+*privado*
+*respaldo*
+*.pdf
+*.csv
+.env*
+node_modules/
+public/
