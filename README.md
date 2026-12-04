@@ -108,7 +108,7 @@ La PWA conserva su dirección, manifiesto, scope, base `control-finanzas-v2` y c
 ### Mis cuentas e ingresos previstos
 
 - **Inicio → Mis cuentas** muestra las favoritas visibles en el orden configurado. Mientras no haya favoritas visibles, muestra las primeras tres cuentas disponibles. **Ver todas** abre el listado completo.
-- En **Cuentas → Editar** podés configurar el nombre, alias, banco, tipo, plantilla, color, icono, orden, visibilidad e ilustración local. La variante verde de Comecipar se elige automáticamente según el banco. La variante azul sigue disponible para los perfiles anteriores.
+- En **Cuentas → Editar** podés configurar el nombre, alias, banco, tipo, plantilla, color, icono, orden, visibilidad e ilustración local. Comecipar usa el degradado azul institucional. Las cuentas con la plantilla verde guardada pasan a mostrar el diseño azul al actualizar. La marca Infonet aparece cuando está indicada en la cuenta.
 - En **Ingresos previstos**, elegí una cuenta de destino al crear el cobro o desde **Cambiar destino**. La confirmación puede usar otra cuenta. El importe pasa al saldo real cuando se registra el ingreso efectivo.
 - El respaldo financiero privado conserva las preferencias de cuenta, las ilustraciones y las asignaciones de cobros. La ficha de cada cuenta muestra las tarjetas de débito vinculadas y los ingresos previstos pendientes.
-- `python3 tests/browser_accounts.py` comprueba la actualización desde la revisión `14ea53c`, las plantillas, la privacidad de importes, la confirmación de ingresos, las transferencias, la conciliación y la persistencia offline con datos ficticios.
+- `python3 tests/browser_accounts.py` comprueba la actualización desde la revisión `98a0cca`, las plantillas, la privacidad de importes, la confirmación de ingresos, las transferencias, la conciliación y la persistencia offline con datos ficticios.

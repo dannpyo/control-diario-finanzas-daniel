@@ -2,7 +2,7 @@ import * as E from './engine.mjs';
 import * as F from './finance.mjs';
 import {colors, displayDates as D, icon, iconNames, labelStatus as status} from './ui.mjs';
 
-import {accountTemplate, accountTemplates, accountFace, readCardArt} from './wallet.mjs';
+import {accountTemplate, accountTemplateChoice, accountTemplates, accountFace, readCardArt} from './wallet.mjs';
 
 const filters = [['all','Todas'],['today','Hoy'],['week','7 días'],['fortnight','15 días'],
     ['month','Este mes'],['late','Vencidas'],['paid','Pagadas']];
@@ -269,7 +269,7 @@ export function createWorkspaceUI(ctx) {
         }
         if (a==='account-edit') {
             const old=s.accounts.find(x=>x.id===id);
-            const template=Object.hasOwn(accountTemplates,old?.template)?old.template:'auto';
+            const template=accountTemplateChoice(old?.template);
             const custom=old && (old.colorMode==='custom' || accountTemplate(old)==='generic') ? old.color : '';
             const infonet=old?.network!==null && [old?.network,old?.processor,old?.paymentNetwork].some(x=>String(x||'').toLowerCase().includes('infonet'));
             open(old?'Editar cuenta':'Nueva cuenta',fld('name','Nombre','text',old?.name||'','required maxlength="80"')

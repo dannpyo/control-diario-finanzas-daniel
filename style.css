@@ -237,10 +237,9 @@ button.wallet-face {justify-content:stretch; transition:transform .16s,box-shado
 .wallet-itau-debit .motif-light {fill:#fff3c6;opacity:.37}
 .wallet-eko-debit {--wallet-start:#fff;--wallet-end:#ebf3ff;--wallet-text:#172e62;border-color:#cfdced}
 .wallet-eko-debit .wallet-motif {opacity:.55}
-.wallet-comecipar .motif-line {stroke:#78d8ff;opacity:.68}
 .wallet-face.wallet-custom-color {--wallet-start:var(--tile);--wallet-end:var(--tile-end);--wallet-text:#fff}
 .wallet-custom-color .wallet-bank,.wallet-has-art .wallet-bank {color:inherit}
-.account-blue-actions button svg {color:#2778ad}
+.account-blue-actions button svg {color:#227cac}
 .dark .account-blue-actions button svg {color:#8bd8ff}
 .account-blue-actions .primary {background:#185f97;color:#fff}
 .account-blue-actions .primary svg {color:#bcf0ff}
@@ -281,8 +280,8 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
 .account-skin-itau .motif-primary {fill:#9a431f;opacity:.18}
 .account-skin-itau .motif-light {fill:#fff2ba;opacity:.32}
 .account-skin-comecipar {--account-start:#154f91;--account-end:#0a2147;--account-icon:#b4eaff}
-.account-skin-comecipar-green {--account-start:#115e4b;--account-end:#07392d;--account-icon:#cbfce8}
-.account-skin-comecipar-green .motif-line {stroke:#b6f8dd;opacity:.38}
+.account-skin-comecipar .motif-line {stroke:#78d8ff;opacity:.58}
+.account-skin-comecipar .account-brand span {color:#fff}
 .account-skin-continental {--account-start:#172e56;--account-end:#09182f;--account-icon:#b2f7d1}
 .account-skin-continental .motif-line {stroke:#57d69b;opacity:.46}
 .account-skin-eko {--account-start:#fff;--account-end:#e9f1ff;--account-ink:#122d5b;--account-border:#bdcfe6;--account-icon:#184e9d}

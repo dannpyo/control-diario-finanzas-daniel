@@ -16,10 +16,10 @@ from browser_smoke import ROOT, balance, click, submit, upload, wait_for
 from browser_v24 import UpgradeHandler, asset_list, check_layout
 from browser_wallet import finance_export, private_export
 
-BASELINE = "14ea53c"
+BASELINE = "98a0cca"
 ACCOUNTS = [
     ("bnf", "BNF ficticio", 1000000, "bank"), ("itau", "Itaú ficticio", 500000, "bank"),
-    ("comecipar-green", "Comecipar ficticio", 750000, "savings"), ("continental", "Continental ficticio", 600000, "bank"),
+    ("comecipar", "Comecipar ficticio", 750000, "savings"), ("continental", "Continental ficticio", 600000, "bank"),
     ("eko", "Eko ficticio", 250000, "bank"), ("cash", "Efectivo ficticio", 100000, "cash"),
     ("generic", "Otra cuenta ficticia", 310000, "other")
 ]
@@ -48,9 +48,19 @@ def run(browser, url, site, screenshots):
     book["metadata"]["cutoffDate"] = today
     book["accounts"] = [{"id": key, "name": name, "openingBalance": opening, "type": kind}
                         for key, name, opening, kind in ACCOUNTS]
+    legacy = next(a for a in book["accounts"] if a["id"] == "comecipar")
+    legacy.update(template="comecipar-green", network="infonet")
+    book["transactions"] = [
+        {"id":"come-receipt","type":"income","amount":15000,"date":today,"accountId":"comecipar",
+         "description":"Depósito ficticio de ahorro"},
+        {"id":"come-expense","type":"expense","amount":15000,"date":today,"accountId":"comecipar",
+         "description":"Gasto ficticio de ahorro"}
+    ]
     book["loans"] = [{"id": "loan-come", "name": "Préstamo Comecipar ficticio", "outstandingPrincipal": 50000}]
     upload(page, "#import", book)
     balance(page, 3510000)
+    show_accounts(page)
+    expect(page.locator(".account-skin-comecipar-green")).to_be_visible()
     prior_book = finance_export(page)
     click(page, "tab", "Más")
     click(page, "promos")
@@ -68,7 +78,7 @@ def run(browser, url, site, screenshots):
     for filename in asset_list():
         shutil.copy(ROOT / filename, site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':8'))&&!keys.some(k=>k.endsWith(':7')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':9'))&&!keys.some(k=>k.endsWith(':8')))")
     context.set_offline(True)
     page.reload()
     balance(page, 3510000)
@@ -82,6 +92,27 @@ def run(browser, url, site, screenshots):
         page.set_viewport_size({"width": 1280, "height": 930})
         page.screenshot(path=screenshots / "mis-cuentas.png")
         page.set_viewport_size({"width": 390, "height": 850})
+
+    click(page, "account-detail", "comecipar")
+    face = page.locator(".account-face.account-skin-comecipar")
+    expect(face.locator(".account-brand")).to_have_text("Comecipar")
+    expect(face.locator(".account-balance")).to_have_text("750.000 ₲")
+    expect(face.locator(".account-symbols svg")).to_have_count(2)
+    expect(face.locator(".wallet-motif .motif-line")).to_have_count(1)
+    expect(face.locator(".account-caption").first).to_contain_text("Infonet")
+    expect(page.locator(".account-blue-actions button svg")).to_have_count(5)
+    for label in ["Ingresos", "Egresos", "Transferencias recibidas", "Transferencias enviadas"]:
+        expect(page.locator("#app .row").filter(has_text=label)).to_be_visible()
+    expect(page.locator("#app .row").filter(has_text="Depósito ficticio de ahorro")).to_be_visible()
+    expect(page.locator("#app .row").filter(has_text="Gasto ficticio de ahorro")).to_be_visible()
+    expect(page.get_by_text("Conciliación pendiente.")).to_be_visible()
+    if screenshots:
+        page.screenshot(path=screenshots / "comecipar.png")
+    click(page, "account-edit", "comecipar")
+    expect(page.locator("#f-template")).to_have_value("comecipar")
+    expect(page.locator("#f-template option[value='comecipar-green']")).to_have_count(0)
+    page.locator("#close").click()
+    click(page, "account-list")
 
     click(page, "account-detail", "bnf")
     expect(page.get_by_role("button", name="Débito ficticio 1")).to_be_visible()
@@ -187,8 +218,9 @@ def run(browser, url, site, screenshots):
     assert len(updated["accounts"]) == len(prior_book["accounts"])
     assert [a["id"] for a in updated["accounts"]] == [a["id"] for a in prior_book["accounts"]]
     assert [a["openingBalance"] for a in updated["accounts"]] == [a["openingBalance"] for a in prior_book["accounts"]]
-    assert len(updated["transactions"]) == 3 and updated["loans"] == prior_book["loans"]
-    income, transfer, adjustment = updated["transactions"]
+    assert len(updated["transactions"]) == 5 and updated["loans"] == prior_book["loans"]
+    assert updated["transactions"][:2] == prior_book["transactions"]
+    income, transfer, adjustment = updated["transactions"][2:]
     assert income["accountId"] == "bnf" and income["amount"] == 90000
     assert transfer["type"] == "transfer" and transfer["toAccountId"] == "itau"
     assert adjustment["adjustment"] and adjustment["amount"] == 5000
@@ -205,8 +237,8 @@ def run(browser, url, site, screenshots):
         page.set_viewport_size({"width":width,"height":850})
         show_accounts(page)
         check_layout(page,"Cuentas",width)
-        page.locator('[data-act="account-detail"][data-id="comecipar-green"]').tap()
-        expect(page.locator(".account-skin-comecipar-green")).to_be_visible()
+        page.locator('[data-act="account-detail"][data-id="comecipar"]').tap()
+        expect(page.locator(".account-skin-comecipar")).to_be_visible()
         expect(page.get_by_text("Préstamo Comecipar ficticio",exact=True)).to_have_count(0)
         check_layout(page,"Detalle",width)
     assert not outside, outside

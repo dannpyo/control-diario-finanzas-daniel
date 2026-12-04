@@ -38,8 +38,7 @@ export const accountTemplates = {
     auto:'Según banco o tipo',
     bnf:'BNF',
     itau:'Itaú',
-    'comecipar-green':'Comecipar · verde',
-    comecipar:'Comecipar · azul',
+    comecipar:'Comecipar · azul institucional',
     continental:'Continental',
     eko:'Eko',
     cash:'Efectivo',
@@ -48,13 +47,19 @@ export const accountTemplates = {
 
 const accountBanks = [
     ['bnf',/\bbnf\b|banco nacional de fomento/],['itau',/\bitau\b/],
-    ['comecipar-green',/\bcomecipar\b/],['continental',/\bcontinental\b/],['eko',/\beko\b/]
+    ['comecipar',/\bcomecipar\b/],['continental',/\bcontinental\b/],['eko',/\beko\b/]
 ];
 
+export function accountTemplateChoice(preference) {
+    if (preference==='comecipar-green') return 'comecipar';
+    return Object.hasOwn(accountTemplates,preference)?preference:'auto';
+}
+
 export function accountTemplate(account) {
-    if (account.template==='generic') return 'generic';
+    const choice = accountTemplateChoice(account.template);
+    if (choice==='generic') return 'generic';
     if (account.type==='cash') return 'cash';
-    if (account.template!=='auto' && Object.hasOwn(accountTemplates,account.template)) return account.template;
+    if (choice!=='auto') return choice;
     const bank = normalized(account.bank?.trim?.() || account.name);
     return accountBanks.find(([,pattern])=>pattern.test(bank))?.[0] || 'generic';
 }
@@ -151,13 +156,13 @@ export function walletFace(card, {esc, method='credit', action, detail, accessib
 
 const accountMotifs = {
     bnf:'account-bnf', itau:'itau-debit', continental:'continental-classic', eko:'eko-debit',
-    comecipar:'comecipar','comecipar-green':'comecipar'
+    comecipar:'comecipar'
 };
 
 export function accountFace(account, {esc, M, name, amount, label, reconciliation, updated, clickable=false}) {
     const template = accountTemplate(account);
-    const come = template==='comecipar' || template==='comecipar-green';
-    const bank = account.bank?.trim?.() || (come?'Comecipar':template==='generic'?'Cuenta':accountTemplates[template]);
+    const come = template==='comecipar';
+    const bank = come?'Comecipar':account.bank?.trim?.() || (template==='generic'?'Cuenta':accountTemplates[template]);
     const infonet = come && account.network!==null
         && [account.network,account.processor,account.paymentNetwork].some(x=>normalized(x).includes('infonet'));
     const art = safeCardArt(account.artwork);
@@ -168,7 +173,7 @@ export function accountFace(account, {esc, M, name, amount, label, reconciliatio
         <span class="account-type">${esc(label)}</span>
         <span class="account-alias">${esc(name)}${account.favorite?` <span class="account-star" aria-label="Favorita">★</span>`:''}</span>
         <strong class="num account-balance">${M(amount)}</strong>
-        ${template==='comecipar'? `<span class="account-symbols">${chip}${contactless}</span>`:''}
+        ${come?`<span class="account-symbols" aria-hidden="true">${chip}${contactless}</span>`:''}
         <span class="account-caption">${esc(reconciliation)}${infonet?' · Infonet':''}</span>
         <span class="account-caption">Actualizada ${esc(updated||'sin fecha')}</span>`;
     const css = `account-face account-skin-${template} tone-${tone(account.color)}${come?' wallet-comecipar':''}${custom?' account-custom-color':''}${art?' account-has-art':''}`;
