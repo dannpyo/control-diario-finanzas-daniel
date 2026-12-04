@@ -115,7 +115,36 @@ let amount=Math.min(plan.monthlyAmount,remaining+already);if(amount>already){a.p
         : Math.min(o.remaining,minimum.amount);
     return {...o,remaining,minimumUnverified:minimum.amount==null||minimum.reconcile};
 }}return o}),...C.cardObligations(s)].filter(o=>o.remaining>0)}
-export function incomes(s,d,through){let out=s.incomes.scheduled.filter(i=>i.status!=='cancelled');let months=new Set(out.map(i=>i.date?.slice(0,7)));for(let m=d.slice(0,7);m<=through.slice(0,7);m=nextMonth(m)){if(months.has(m))continue;for(const f of s.incomes.fixed){let payouts=f.payouts||[];let confirmed=(s.incomes.salaryChanges??[]).filter(c=>c.status==='confirmed'&&c.date?.slice(0,7)<=m&&c.targetIncomeId===f.id).at(-1);for(let j=0;j<payouts.length;j++){let p=payouts[j],a=p.amount;if(confirmed)a+=confirmed.netDelta||0;out.push({id:f.id+':'+m+':'+j,name:f.name,amount:a,date:monthDate(m,p.day),confidence:'usual'})}}const g=s.incomes.variableRecurring?.floorEstimate;if(g)out.push({id:'guards:'+m,name:'Guardias (estimación)',amount:g,date:monthDate(m,31),confidence:'estimate'})}return out.map(i=>({...i,remaining:Math.max(0,i.amount-active(s).filter(t=>t.incomeId===i.id&&t.type==='income').reduce((n,t)=>n+t.amount,0))})).filter(i=>i.remaining&&i.date>=d&&i.date<=through).sort((a,b)=>a.date.localeCompare(b.date))}
+export function incomes(s, d, through, {includePending = false} = {}) {
+    const entries = s.incomes.scheduled.filter(i=>i.status!=='cancelled');
+    const months = new Set(entries.map(i=>i.date?.slice(0,7)));
+    for (let month=d.slice(0,7); month<=through.slice(0,7); month=nextMonth(month)) {
+        if (months.has(month)) continue;
+        for (const fixed of s.incomes.fixed) {
+            const payouts = fixed.payouts || [];
+            const confirmed = (s.incomes.salaryChanges??[]).filter(change=>change.status==='confirmed'
+                && change.date?.slice(0,7)<=month && change.targetIncomeId===fixed.id).at(-1);
+            for (const [index,payout] of payouts.entries()) {
+                entries.push({id:`${fixed.id}:${month}:${index}`,name:fixed.name,
+                    amount:payout.amount+(confirmed?.netDelta||0),date:monthDate(month,payout.day),
+                    accountId:payout.accountId??fixed.accountId,confidence:'usual'});
+            }
+        }
+        const variable = s.incomes.variableRecurring;
+        if (variable?.floorEstimate) entries.push({id:'guards:'+month,name:'Guardias (estimación)',amount:variable.floorEstimate,
+            date:monthDate(month,31),accountId:variable.accountId,confidence:'estimate'});
+    }
+    const received = new Map();
+    for (const t of active(s)) {
+        if (t.type==='income' && t.incomeId) received.set(t.incomeId,(received.get(t.incomeId)||0)+t.amount);
+    }
+    const destinations = s.incomes.accountTargets || {};
+    return entries.map(i=>({...i,
+        accountId:Object.hasOwn(destinations,i.id)?destinations[i.id]:i.accountId,
+        remaining:Math.max(0,i.amount-(received.get(i.id)||0))}))
+        .filter(i=>i.remaining && (includePending ? !i.date || i.date<=through : i.date>=d && i.date<=through))
+        .sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999'));
+}
 export function budgetView(s,d,h){let m=d.slice(0,7),a=[],groups=new Map();for(const b of s.budgets){const key=b.seriesId||b.id;let list=groups.get(key)||[];list.push(b);groups.set(key,list)}for(const [key,list] of groups){let b=list.filter(x=>x.period<=m).sort((x,y)=>y.period.localeCompare(x.period))[0];if(!b)continue;if(b.period===m){let amount=b.amount;if(b.protectUntil&&d>b.protectUntil)amount=b.monthlyAmount??b.amount;a.push({...b,seriesId:key,amount})}else{a.push({...b,seriesId:key,id:key+':'+m,period:m,amount:b.monthlyAmount??b.amount,spent:0,protectUntil:monthDate(m,b.reserveDay||31)})}}return a}
 export function overview(s,d=today()){d=d<s.metadata.cutoffDate?s.metadata.cutoffDate:d;let future=incomes(s,d,addDays(d,62)),next=future[0],nextLater=future.find(i=>i.date>d),h=nextLater?addDays(nextLater.date,-1):addDays(d,30);if(h<d)h=d;const obs=obligations(s,h);let essentials=obs.filter(o=>o.essential&&o.dueDate&&o.dueDate<=h);const bs=budgetView(s,d,h);let commitments=essentials.reduce((n,o)=>n+o.remaining,0);let budgetReserve=bs.filter(b=>b.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd)).reduce((n,b)=>n+budgetLeft(s,b),0);let covered=new Set(essentials.map(o=>o.id));let virtual=s.reserves.filter(r=>!r.released).reduce((n,r)=>{if(r.targetId.startsWith('card-cycle:'))return n;let o=obs.find(o=>o.id===r.targetId);let b=bs.find(b=>b.id===r.targetId);let coveredAmount=covered.has(r.targetId)?o.remaining:b?.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd)?budgetLeft(s,b):0;return n+Math.max(0,effectiveReserve(s,r)-coveredAmount)},0);let cardDebt=C.cardMetrics(s).newDebt;let cardDue=essentials.filter(o=>o.kind==='card_cycle').reduce((n,o)=>n+o.remaining,0);let cardReserve=Math.max(0,cardDebt-cardDue);let raw=balance(s)-commitments-budgetReserve-virtual-cardReserve-(s.settings.safetyBuffer||0);return {date:d,horizon:h,next,obs,essentials,budgets:bs,commitments,budgetReserve,virtual,cardReserve,cardDebt,cardUnbacked:Math.min(cardDebt,Math.max(0,-raw)),raw,safe:Math.max(0,raw),balance:balance(s)}}
 export function addMovement(s, input) {

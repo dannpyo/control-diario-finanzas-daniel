@@ -1,6 +1,6 @@
 const scope = self.registration.scope;
 const prefix = `finance-v2:${scope}:`;
-const cacheName = prefix + '7';
+const cacheName = prefix + '8';
 const files = [
     './', './index.html', './style.css', './app.mjs', './engine.mjs', './cards.mjs',
     './finance.mjs', './wallet.mjs', './workspace-ui.mjs', './ui.mjs', './promotions.mjs', './promo-ui.mjs', './storage.mjs', './manifest.json',

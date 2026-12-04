@@ -22,10 +22,10 @@ test('la billetera infiere los seis diseños y permite cambiar la plantilla',()=
 });
 
 test('la plantilla Comecipar solo decora cuentas y se puede desactivar',()=>{
-    assert.equal(accountTemplate({name:'Comecipar Ahorro ficticio',type:'savings',color:'emerald'}),'comecipar');
+    assert.equal(accountTemplate({name:'Comecipar Ahorro ficticio',type:'savings',color:'emerald'}),'comecipar-green');
     assert.equal(accountTemplate({name:'Comecipar Ahorro ficticio',template:'generic'}),'generic');
     assert.equal(accountTemplate({name:'Ahorro ficticio',type:'savings',template:'comecipar'}),'comecipar');
-    assert.equal(accountTemplate({name:'Efectivo',template:'comecipar',type:'cash'}),'generic');
+    assert.equal(accountTemplate({name:'Efectivo',template:'comecipar',type:'cash'}),'cash');
 });
 
 test('solo se muestran cuatro dígitos y una imagen raster local validada',()=>{

@@ -1,8 +1,8 @@
 import * as E from './engine.mjs';
 import * as F from './finance.mjs';
-import {colors, displayDates as D, icon, iconNames, labelStatus as status, tone} from './ui.mjs';
+import {colors, displayDates as D, icon, iconNames, labelStatus as status} from './ui.mjs';
 
-import {accountTemplate, comeciparFace} from './wallet.mjs';
+import {accountTemplate, accountTemplates, accountFace, readCardArt} from './wallet.mjs';
 
 const filters = [['all','Todas'],['today','Hoy'],['week','7 días'],['fortnight','15 días'],
     ['month','Este mes'],['late','Vencidas'],['paid','Pagadas']];
@@ -18,33 +18,30 @@ export function createWorkspaceUI(ctx) {
         fld(name,label,'number',value ?? '',`min="0" step="1" inputmode="numeric" ${required?'required':''}`);
     const dateInput = (name,label,value) => fld(name,label,'date',value ?? '');
     const opt = (name,label,items,value) => select(name,label,items,value ?? '');
-    const accountOptions = () => [['','Sin cuenta'],...state().accounts.map(a=>[a.id,a.name])];
+    const accountOptions = () => [['','Sin cuenta'],...F.orderedAccounts(state().accounts).map(a=>[a.id,F.accountLabel(a)])];
     const cardOptions = () => [['','Sin tarjeta'],...state().cards.map(c=>[c.id,c.name])];
     const note = (name,label,value) => fld(name,label,'text',value || '');
-    const update = async callback => {
+    const update = async (callback, options) => {
         const next = structuredClone(state());
         callback(next);
-        await commit(next);
+        await commit(next,options);
         return true;
     };
-    const appearance = item => opt('color','Color',Object.entries(colors),item.color||'emerald')
-        +opt('icon','Icono',Object.entries(iconNames),item.icon||'wallet');
     let accountId, accountFilter = {}, obligationFilter = 'all', obligationId;
     let calendarMonth, calendarMode = 'month';
 
+    function accountCard(account, clickable) {
+        const position = F.accountPosition(state(),account,day());
+        return accountFace(account,{
+            esc,M,clickable,name:F.accountLabel(account),amount:position.real,
+            label:Object.hasOwn(F.accountTypes,account.type)?F.accountTypes[account.type]:'Tipo sin definir',
+            reconciliation:account.archived?'Archivada':position.reconciled?'Conciliada hoy':'Por conciliar',
+            updated:D(position.updated)
+        });
+    }
+
     function accountTiles(accounts) {
-        return `<div class="tiles">${accounts.map(a => {
-            if (accountTemplate(a)==='comecipar') return comeciparFace(a,{
-                esc,M,amount:E.accountBalance(state(),a.id),label:a.archived?'Archivada':F.accountTypes[a.type]||'Cuenta',
-                clickable:true
-            });
-            const reconciliation = a.reconciliation;
-            const confirmed = reconciliation?.date === day() && E.accountBalance(state(),a.id) === reconciliation.reported;
-            return `<button class="account-tile tone-${tone(a.color)}" data-act="account-detail" data-id="${esc(a.id)}">
-                <span class="tile-icon">${icon(a.icon||'bank')}</span><span class="tile-title">${esc(a.name)}</span>
-                <strong class="num">${M(E.accountBalance(state(),a.id))}</strong>
-                <small>${a.archived?'Archivada':confirmed?'Confirmada hoy':'Por conciliar'}${reconciliation?' · '+esc(D(reconciliation.date)):''}</small></button>`;
-        }).join('')}</div>`;
+        return `<div class="account-grid">${accounts.map(a=>accountCard(a,true)).join('')}</div>`;
     }
 
     function transactionRow(t, id) {
@@ -58,10 +55,11 @@ export function createWorkspaceUI(ctx) {
         const s = state();
         const a = s.accounts.find(a=>a.id===accountId);
         if (!a) {
-            const archived = s.accounts.filter(a=>a.archived);
+            const ordered=F.orderedAccounts(s.accounts);
+            const archived=ordered.filter(a=>a.archived);
             return card('Cuentas',row('Saldo consolidado real',M(E.balance(s)))
                 +'<div class="actions">'+btn('Nueva cuenta','account-edit','','primary')+'</div>'
-                +accountTiles(s.accounts.filter(a=>!a.archived))
+                +accountTiles(ordered.filter(a=>!a.archived))
                 +(archived.length?`<details><summary>Cuentas archivadas</summary>${accountTiles(archived)}</details>`:''));
         }
         const totals = F.accountTotals(s,a.id,day().slice(0,7));
@@ -70,18 +68,25 @@ export function createWorkspaceUI(ctx) {
             && (!accountFilter.through || t.date<=accountFilter.through)
             && (!accountFilter.type || accountFilter.type===(t.adjustment?'adjustment':t.type)));
         const last = a.reconciliation;
-        const branded=accountTemplate(a)==='comecipar';
-        const face=branded?comeciparFace(a,{esc,M,amount:E.accountBalance(s,a.id),label:F.accountTypes[a.type]||'Cuenta'}):'';
-        return card(a.name,btn('Todas las cuentas','account-list')+face+row('Saldo calculado',M(E.accountBalance(s,a.id)),
-            F.accountTypes[a.type] || 'Tipo sin definir')
+        const title=F.accountLabel(a);
+        const linked=ctx.debitLinked(a.id);
+        const incoming=ctx.pendingIncome().filter(i=>i.accountId===a.id);
+        return card(title,btn('Todas las cuentas','account-list')+accountCard(a,false)
+            +(title!==a.name?row('Nombre de la cuenta',a.name):'')
+            +row('Saldo calculado',M(E.accountBalance(s,a.id)),F.accountTypes[a.type] || 'Tipo sin definir')
             +(last?row('Último saldo informado',M(last.reported),D(last.date))
                 +row('Diferencia registrada al conciliar',M(last.difference),last.note)
                 +row('Diferencia al cotejar esa fecha hoy',M(last.reported-E.accountBalance(s,a.id,last.date))):empty('Conciliación pendiente.'))
-            +`<div class="actions${branded?' account-blue-actions':''}">${a.archived?'':btn('Ingreso','income',a.id,'primary')+btn('Gasto','expense',a.id)+btn('Transferir','transfer',a.id)}
+            +`<div class="actions account-actions${accountTemplate(a)==='comecipar'?' account-blue-actions':''}">${a.archived?'':btn('Ingreso','income',a.id,'primary')+btn('Gasto','expense',a.id)+btn('Transferir','transfer',a.id)}
               ${btn('Conciliar','account-reconcile',a.id)}${btn('Editar','account-edit',a.id)}</div>`)
             +card('Actividad del mes',row('Ingresos',M(totals.income))+row('Egresos',M(totals.expense))
                 +row('Transferencias recibidas',M(totals.received))+row('Transferencias enviadas',M(totals.sent))
                 +row('Ajustes',M(totals.adjustment)))
+            +card('Tarjetas de débito vinculadas',linked.length?linked.map(c=>
+                `<div class="account-linked">${icon('card')}${btn(c.name,'debit-detail',c.id)}</div>`).join(''):
+                empty('Sin tarjetas de débito vinculadas.'))
+            +card('Ingresos previstos asociados',incoming.length?incoming.map(i=>row(i.name,M(i.remaining),i.date||'Sin fecha prevista')
+                +btn('Confirmar cobro','receive',i.id)).join(''):empty('Sin cobros pendientes asociados.'))
             +card('Movimientos',btn('Filtros','account-filter',a.id)
                 + matches.slice(0,5).map(t=>transactionRow(t,a.id)).join('')
                 +(matches.length>5?`<details><summary>Ver historial completo (${matches.length})</summary>${matches.slice(5).map(t=>transactionRow(t,a.id)).join('')}</details>`:'')
@@ -264,18 +269,43 @@ export function createWorkspaceUI(ctx) {
         }
         if (a==='account-edit') {
             const old=s.accounts.find(x=>x.id===id);
-            open(old?'Editar cuenta':'Nueva cuenta',fld('name','Nombre','text',old?.name||'','required')
-                +opt('type','Tipo',Object.entries(F.accountTypes),old?.type||'bank')+appearance(old||{})
-                +opt('template','Plantilla de cuenta',[['auto','Automática'],['generic','Genérica'],['comecipar','Comecipar']],old?.template||'auto')
-                +opt('network','Red de la cuenta',[['','Sin indicar'],['infonet','Infonet']],
-                    [old?.network,old?.processor,old?.paymentNetwork].some(x=>String(x||'').toLowerCase().includes('infonet'))?'infonet':'')
-                +(old?opt('archive','Visibilidad',[['no','Activa'],['yes','Archivada']],old.archived?'yes':'no')
+            const template=Object.hasOwn(accountTemplates,old?.template)?old.template:'auto';
+            const custom=old && (old.colorMode==='custom' || accountTemplate(old)==='generic') ? old.color : '';
+            const infonet=old?.network!==null && [old?.network,old?.processor,old?.paymentNetwork].some(x=>String(x||'').toLowerCase().includes('infonet'));
+            open(old?'Editar cuenta':'Nueva cuenta',fld('name','Nombre','text',old?.name||'','required maxlength="80"')
+                +fld('alias','Alias (opcional)','text',old?.alias||'','maxlength="60"')
+                +fld('bank','Banco (opcional)','text',old?.bank||'','maxlength="60"')
+                +opt('type','Tipo de cuenta',Object.entries(F.accountTypes),old?.type||'bank')
+                +opt('template','Plantilla de cuenta',Object.entries(accountTemplates),template)
+                +opt('color','Color principal',[['','Color de plantilla'],...Object.entries(colors)],custom||'')
+                +opt('icon','Icono',[['','Según plantilla'],...Object.entries(iconNames)],old?.icon||'')
+                +amountInput('order','Orden de presentación (menor primero)',old?.displayOrder)
+                +opt('favorite','Favorita',[['no','No'],['yes','Sí']],old?.favorite?'yes':'no')
+                +opt('home','Mostrar en Inicio',[['yes','Sí'],['no','No']],old?.showOnHome===false?'no':'yes')
+                +`<details class="payment-details"><summary>Ilustración personal</summary>
+                    <p>Elegí un fondo decorativo JPG, PNG o WebP. Se guarda en el dispositivo y en el respaldo financiero privado.</p>
+                    <label for="f-artwork">Imagen del dispositivo</label>
+                    <input id="f-artwork" name="artwork" type="file" accept="image/jpeg,image/png,image/webp">
+                    ${old?.artwork?'<label><input name="removeArtwork" type="checkbox"> Quitar la ilustración</label>':''}
+                </details>`
+                +opt('network','Red de la cuenta',[['','Sin indicar'],['infonet','Infonet']],infonet?'infonet':'')
+                +(old?opt('archive','Estado de la cuenta',[['no','Activa'],['yes','Archivada']],old.archived?'yes':'no')
                     +row('Saldo de apertura',M(old.openingBalance))
-                    :amountInput('balance','Saldo de apertura',0,true)),f=>update(next=>{
-                const account=old?next.accounts.find(x=>x.id===id):{id:E.uid(),openingBalance:Number(f.balance)};
-                if (!old) next.accounts.push(account);
-                Object.assign(account,{name:f.name,type:f.type,color:f.color,icon:f.icon,template:f.template,network:f.network||null,archived:f.archive==='yes'});
-            }));
+                    :amountInput('balance','Saldo de apertura',0,true)),async f=>{
+                const name=f.name.trim(), displayOrder=f.order===''?null:Number(f.order);
+                if(!name || displayOrder!==null && !F.isAmount(displayOrder)) throw Error('Ingresá un nombre y un orden válido');
+                const changingToCash=old && f.type==='cash' && old.type!=='cash';
+                if(changingToCash && ctx.debitLinked(id).length) throw Error('Mové las tarjetas de débito a otra cuenta antes de cambiar el tipo a efectivo');
+                const artwork=await readCardArt(f.artwork,old?.artwork,f.removeArtwork);
+                return update(next=>{
+                    const account=old?next.accounts.find(x=>x.id===id):{id:E.uid(),openingBalance:Number(f.balance)};
+                    if (!old) next.accounts.push(account);
+                    Object.assign(account,{name,alias:f.alias.trim()||null,bank:f.bank.trim()||null,type:f.type,template:f.template,
+                        color:f.color||null,colorMode:f.color?'custom':'template',icon:f.icon||null,
+                        displayOrder,favorite:f.favorite==='yes',showOnHome:f.home==='yes',artwork,
+                        network:f.network||null,archived:f.archive==='yes',updatedAt:d});
+                },changingToCash?{guard:ctx.debitGuard()}:undefined);
+            });
         }
         if (a==='account-filter') open('Filtrar movimientos',dateInput('from','Desde',accountFilter.from)
             +dateInput('through','Hasta',accountFilter.through)

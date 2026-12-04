@@ -20,8 +20,8 @@ const card = (title,body) => `<section class="card"><h2>${esc(title)}</h2>${body
 const fld = (name,label,type='text',value='',extra='') => `<label for="f-${name}">${esc(label)}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
 const select = (name,label,options,selected) => `<label for="f-${name}">${esc(label)}</label><select id="f-${name}" name="${name}">${options.map(([value,label])=>
     `<option value="${esc(value)}"${value===selected?' selected':''}>${esc(D(label))}</option>`).join('')}</select>`;
-const accounts = (including=[]) => s.accounts.filter(a=>!a.archived || including.includes(a.id))
-    .map(a=>[a.id,`${a.name} (${M(E.accountBalance(s,a.id))})`]);
+const accounts = (including=[]) => F.orderedAccounts(s.accounts).filter(a=>!a.archived || including.includes(a.id))
+    .map(a=>[a.id,`${F.accountLabel(a)} (${M(E.accountBalance(s,a.id))})`]);
 const go = next => {tab=next;render();window.scrollTo(0,0);};
 const section = (label,html) => `<details class="card disclosure"><summary>${esc(label)}</summary>${html}</details>`;
 const summaryTile = (title,amount,help) => `<div class="summary-tile"><small>${esc(title)}</small><strong class="num">${M(amount)}</strong>${help?`<small>${esc(help)}</small>`:''}</div>`;
@@ -36,18 +36,20 @@ function dashboard(v) {
     const deficit = v.raw<0 ? `<div class="notice" role="status"><strong>Déficit estimado ${M(-v.raw)}</strong>
         <p>Incluye compromisos esenciales, presupuestos, reservas y colchón de seguridad.</p>${btn('Ver calendario','calendar')}</div>` : '';
     const actions = `<div class="quick actions">${btn('Ingreso','income','','primary')}${btn('Gasto','expense','','primary')}${btn('Transferir','transfer')}</div>`;
-    const accounts = card('Tus cuentas',workspace.accountTiles(s.accounts.filter(a=>!a.archived).slice(0,3))+btn('Ver todas las cuentas','accounts'));
+    const favorites=F.homeAccounts(s.accounts);
+    const homeAccounts=card('Mis cuentas',(favorites.length?workspace.accountTiles(favorites):'<p class="muted">Sin cuentas visibles en Inicio.</p>')
+        +btn('Ver todas','accounts'));
     const commitments = card('Próximos compromisos',v.essentials.slice(0,3).map(o=>row(o.name,M(o.remaining),o.dueDate)).join('')
         ||'<p class="muted">Sin vencimientos esenciales en este horizonte.</p>');
     const upcoming = E.incomes(s,d,E.addDays(d,62)).slice(0,3);
-    const income = card('Próximos ingresos',upcoming.length?upcoming.map(i=>row(i.name,M(i.remaining),D(i.date)+' · previsto')
+    const income = card('Próximos ingresos',upcoming.length?upcoming.map(i=>row(i.name,M(i.remaining),D(i.date)+' · '+incomeDestination(i))
         +btn('Confirmar acreditación','receive',i.id)).join(''):'<p class="muted">Sin cobros previstos.</p>');
     const budgets = section('Presupuestos restantes',v.budgets.map(b=>row(b.name,M(E.budgetLeft(s,b)))).join('')+btn('Ver presupuestos','tab','Presupuestos'));
     const cards = section('Reservas de tarjetas',row('Reserva requerida',M(v.cardDebt))+row('Reserva respaldada',M(v.cardDebt-v.cardUnbacked))
         +btn('Ver tarjetas y promociones','cards')+E.cardAlerts(s,d).map(x=>`<p class="muted">${esc(D(s.settings.hideAmounts?x.replace(/[\d.,]+\s*₲/g,'•••• ₲'):x))}</p>`).join(''));
     const goals = section('Objetivos',s.goals.slice(0,3).map(g=>row(g.name,F.goalProgress(s,g).percent+' %')).join('')+btn('Ver objetivos','goals'));
     const tools = `<div class="actions">${btn('¿Qué debo pagar hoy?','recommend','','primary')}${btn('¿Puedo gastar este importe?','simulate')}</div>`;
-    return balance+deficit+actions+accounts+commitments+income+budgets+cards+tools+goals
+    return balance+homeAccounts+deficit+actions+commitments+income+budgets+cards+tools+goals
         +section('Cómo se calcula el disponible seguro',row('Compromisos esenciales',M(v.commitments))
         +row('Presupuestos protegidos',M(v.budgetReserve))+row('Reservas adicionales',M(v.virtual))
         +row('Colchón de seguridad',M(s.settings.safetyBuffer||0))+btn('Sueldo con débitos automáticos','salary')+btn('Calendario y proyección','calendar'));
@@ -135,13 +137,55 @@ if(tab==='Calendario'){
         +expected.map((x,i)=>row(x.date,M(x.cash),`Conservador: ${M(conservative[i].cash)} · Cobros previstos: ${M(x.plus)} · Salidas y reservas: ${M(x.minus)}`)).join('')));
 }
 if(tab==='Objetivos') h=workspace.goalsView();
-if(tab==='Ingresos previstos'){h=card('Ingresos previstos',[...s.incomes.scheduled.filter(i=>i.date<d&&i.status!=='cancelled').map(i=>({...i,remaining:Math.max(0,i.amount-E.active(s).filter(t=>t.incomeId===i.id&&t.type==='income').reduce((a,t)=>a+t.amount,0))})).filter(i=>i.remaining),...E.incomes(s,d,E.addDays(d,62))].map(i=>row(i.name,M(i.remaining),i.date+' · '+i.confidence)+btn('Confirmar cobro','receive',i.id)).join('')+btn('+ Ingreso previsto','newincome'))}
+if(tab==='Ingresos previstos')h=expectedIncomeView();
 if(tab==='Suscripciones') h=workspace.subscriptionsView();
 if(tab==='Configuración') h=card('Configuración','<div class="actions">'+btn('Apariencia','appearance','','primary')
     +btn('Agregar cuenta','account-edit')+btn('Colchón de seguridad','buffer')+btn('Agregar categoría','category')
     +btn('Promociones bancarias','promos')+btn('Respaldos','tab','Respaldos')+'</div>')
     +section('Administrar datos locales',btn('Borrar datos locales','reset'));
 $('app').innerHTML=h||card('Sin datos','<p>Sin registros.</p>')}
+const pendingIncome = () => E.incomes(s,d,E.addDays(d,62),{includePending:true});
+const destinationOptions = () => [['','Sin cuenta asignada'],...F.orderedAccounts(s.accounts)
+    .filter(a=>!a.archived).map(a=>[a.id,F.accountLabel(a)])];
+
+function incomeDestination(income) {
+    const account=s.accounts.find(a=>a.id===income.accountId);
+    return account?`${F.accountLabel(account)}${account.archived?' · archivada':''}`:'Sin cuenta asignada';
+}
+
+function expectedIncomeView() {
+    const list=pendingIncome();
+    return card('Ingresos previstos',btn('Nuevo ingreso previsto','newincome','','primary')
+        +(list.length?list.map(i=>row(i.name,M(i.remaining),`${D(i.date)||'Sin fecha prevista'} · ${incomeDestination(i)}`)
+            +`<div class="actions">${btn('Confirmar cobro','receive',i.id)}
+                ${btn('Cambiar destino','income-target',i.id)}</div>`).join(''):'<p>Sin cobros pendientes.</p>'));
+}
+
+function openExpectedIncome() {
+    open('Nuevo ingreso previsto',fld('name','Nombre','text','','required')
+        +fld('amount','Importe previsto','number','','required min="1" step="1"')
+        +fld('date','Fecha prevista','date',d,'required')
+        +select('account','Cuenta de destino',destinationOptions(),''),async f=>{
+        const name=f.name.trim();
+        if(!name)throw Error('Ingresá un nombre para el cobro');
+        const next=structuredClone(s);
+        next.incomes.scheduled.push({id:E.uid(),name,amount:Number(f.amount),date:f.date,
+            accountId:f.account||null,status:'expected',confidence:'estimated'});
+        await commit(next);
+        return true;
+    });
+}
+
+function openIncomeDestination(id) {
+    const i=pendingIncome().find(x=>x.id===id);
+    if(!i)throw Error('El ingreso previsto ya no está pendiente');
+    open('Cambiar destino',row(i.name,M(i.remaining),i.date||'Sin fecha prevista')
+        +select('account','Cuenta de destino',destinationOptions(),i.accountId),async f=>{
+        await commit(F.assignIncomeDestination(s,id,f.account,d));
+        return true;
+    });
+}
+
 function open(title,fields,fn,submit='Confirmar'){$('fields').innerHTML=`<h2 id="modal-title">${esc(title)}</h2>${fields}<div id="feedback" class="muted" role="status"></div>`;$('submit').textContent=submit;modalAction=fn;$('modal').showModal()}
 function getOb(id){return E.obligations(s,E.addDays(d,366*6)).find(o=>o.id===id)}
 function movement(type,opts={}){const v=E.overview(s,d),budgetOptions=[['','Sin presupuesto asociado'],...v.budgets.map(b=>[b.id,b.name])];const title=type==='income'?'Registrar ingreso':type==='transfer'?'Transferencia':opts.sim?'Simular gasto':opts.ob?'Registrar pago':'Registrar gasto';open(title,fld('amount','Importe (antes del descuento si vinculás una promoción)','number',opts.amount||'','required min="1" step="1"')+select('account','Cuenta',accounts([opts.account]),opts.account)+(type==='expense'&&!opts.ob?select('method','Medio de pago',[['debit','Débito'],['cash','Efectivo'],['transfer','Transferencia bancaria'],...s.cards.map(c=>['card:'+c.id,c.name]),...promo.debitOptions()],opts.debit?'debitcard:'+opts.debit:opts.card?'card:'+opts.card:undefined)+select('promo','Promoción aplicada (opcional)',[['','Sin promoción'],...promo.opts(),...(s.promotions||[]).map(p=>[p.id,p.merchant+' · '+p.percent+'% '+p.type])])+'<details class="payment-details"><summary>Promoción y datos del comercio</summary>'+fld('merchant','Comercio','text')+fld('branch','Sucursal (si corresponde)','text')+fld('wallet','Billetera digital (si corresponde)','text')+promo.paymentFields()+'</details>':'')+(type==='transfer'?select('to','Cuenta destino',accounts().filter(([id])=>id!==opts.account)):'')+fld('date','Fecha','date',d,'required')+fld('time','Hora','time',new Date().toLocaleTimeString('es-PY',{hour:'2-digit',minute:'2-digit',hour12:false}).slice(0,5))+fld('description','Descripción','text',opts.name||'')+(type==='expense'&&!opts.ob?select('category','Categoría',s.categories.map(x=>[x,x]))+select('budget','Presupuesto asociado',budgetOptions):''),async f=>{let t={type,amount:Number(f.amount),accountId:f.account,toAccountId:f.to||undefined,date:f.date,time:f.time,description:f.description||title,category:f.category,budgetId:f.budget||undefined,obligationId:opts.ob,incomeId:opts.inc};if(f.date>d)throw Error('No registrar movimientos futuros como reales');t.paymentMethod=f.method||undefined;let warnings=[];let instrument=promo.instFor(f.method);if(f.method?.startsWith('card:')){t.cardId=f.method.slice(5);t.cardAction='purchase';}if(f.method?.startsWith('debitcard:')){if(!promo.canUseDebit(instrument))throw Error('La tarjeta de débito necesita una cuenta activa. Actualizá el vínculo en Mis tarjetas.');
@@ -272,7 +316,7 @@ function debitView(c) {
     return card(c.name,btn('Mis tarjetas','cards')+cardTile(c,false)
         +`<div class="actions">${promo.canUseDebit(c)?btn('Compra','debit-buy',c.id,'primary'):''}
         ${btn('Actualizar','debit-edit',c.id)}${btn('Cambiar tipo','debit-convert',c.id)}${purchases.some(t=>!t.historical&&!t.voided)?btn('Reintegro','debit-refund',c.id):''}</div>`)
-        +card('Cuenta asociada',a?row(a.name,M(E.accountBalance(s,a.id)),a.archived?'Cuenta archivada':'Saldo de la cuenta')
+        +card('Cuenta asociada',a?row(F.accountLabel(a),M(E.accountBalance(s,a.id)),a.archived?'Cuenta archivada':'Saldo de la cuenta')
             +btn('Ver cuenta','account-detail',a.id):'<p>Vinculá una cuenta bancaria para registrar compras.</p>')
         +section('Movimientos con esta tarjeta',history(purchases))
         +section('Reintegros',history(refunds))
@@ -359,7 +403,12 @@ function salary(){let candidates=E.obligations(s,E.addDays(d,45)).filter(o=>o.au
     amount:Number(f.amount), date:f.date, accountId:f.account, incomeId:f.income||undefined,
     description:'Sueldo antes de débitos confirmados'
 }, debits.map(({o,amount})=>({amount,obligationId:o.id,description:o.name+' · débito automático'}))));
-tab='Recomendaciones';render();return true})}
+tab='Recomendaciones';render();return true});
+    $('f-income').addEventListener('change', event=>{
+        const target=expected.find(i=>i.id===event.target.value)?.accountId;
+        if(s.accounts.some(a=>a.id===target&&!a.archived)) $('f-account').value=target;
+    });
+}
 async function act(a,id){
 if(a==='wallet-filter'){walletFilter=id;render();document.querySelector(`[data-act="wallet-filter"][aria-pressed="true"]`)?.focus();return}
 if(a==='card-detail'){selectedCard=id;selectedDebit=null;go('Tarjetas');return}
@@ -375,7 +424,17 @@ if(a==='debit-buy'){
 if(a==='card-buy'){movement('expense',{card:id});return}
 if(a==='accounts'||a==='appearance'||a==='pending'||a==='tx-edit'||a.startsWith('loan-')||
    /^(account-|ob-|goal-|sub-|calendar-|task-)/.test(a)) return workspace.action(a,id);
-if(a==='projection'){projectionDays=Number(id);render();return}if(a==='promos'){tab='Promociones';render();return}if(a.startsWith('promo-'))return promo.action(a,id);if(a==='cards'){selectedCard=selectedDebit=null;go('Tarjetas');return}if(['newcard','cardedit','cardstatement','promotion','cardrefund','cardalerts','cardfee'].includes(a)){cardAction(a,id);return}if(a==='tab'){if(id==='Tarjetas')selectedCard=selectedDebit=null;if(id==='Obligaciones')return workspace.action('ob-list');go(id);return}if(a==='expense'||a==='income'||a==='transfer'){movement(a,{account:id||undefined});return}if(a==='salary'){salary();return}if(a==='simulate'){comparePurchase();return}if(a==='recommend'||a==='debts'||a==='calendar'||a==='goals'||a==='expected'||a==='subscriptions'||a==='settings'){tab={recommend:'Recomendaciones',debts:'Deudas',calendar:'Calendario',goals:'Objetivos',expected:'Ingresos previstos',subscriptions:'Suscripciones',settings:'Configuración'}[a];render();return}if(a==='pay'||a==='payrec'){let o=getOb(id);if(o){const amount=a==='payrec'?(E.recommend(s,d).find(x=>x.id===id)?.recommended??0):o.remaining;if(amount)movement('expense',{ob:id,amount,name:o.name})}return}if(a==='receive'){let i=E.incomes(s,d,E.addDays(d,62)).find(x=>x.id===id)||s.incomes.scheduled.find(x=>x.id===id);if(i)movement('income',{inc:id,amount:i.remaining??i.amount,name:i.name});return}if(a==='reserve'||a==='reservegoal'){let o=a==='reserve'?getOb(id):s.goals.find(g=>g.id===id);if(o)open('Reserva virtual',fld('amount','Importe','number',o.remaining??o.amount??'','required min="1"'),async f=>{let c=structuredClone(s);E.reserve(c,o.obligationId||id,Number(f.amount),o.name);let v=E.overview(c,d);if(v.raw<0&&!confirm('La reserva deja un déficit. ¿Continuar?'))return false;await commit(c);return true});return}if(a==='release'||a==='undo'||a==='used'){let c=structuredClone(s);if(a==='release')c.reserves.find(r=>r.id===id).released=true;if(a==='undo'){if(!confirm('¿Anular este movimiento? Podés registrarlo de nuevo con los datos correctos.'))return;E.undo(c,id)}if(a==='used')c.subscriptions.find(x=>x.id===id).lastUsedDate=d;await commit(c);return}if(a==='editob'||a==='obligation'){let o=a==='editob'?getOb(id):null;open('Obligación',fld('name','Concepto','text',o?.name||'','required')+fld('amount','Importe total','number',o?.amount||'','required min="1"')+fld('due','Vencimiento (vacío: a acordar)','date',o?.dueDate||'')+select('essential','Prioridad',[['yes','Esencial'],['no','Negociable']]),async f=>{let c=structuredClone(s),x={...o,id:o?.id||E.uid(),name:f.name,amount:Number(f.amount),dueDate:f.due||null,essential:f.essential==='yes',kind:o?.kind||'extraordinary',status:'pending'};if(x.amount<E.paid(c,x.id))throw Error('Menor que pagos registrados');let i=c.obligations.findIndex(z=>z.id===x.id);if(i<0)c.obligations.push(x);else c.obligations[i]=x;await commit(c);return true});if(o)$('f-essential').value=o.essential?'yes':'no';return}if(a==='budget'||a==='newbudget'){let b=E.overview(s,d).budgets.find(b=>b.id===id);open('Presupuesto',fld('name','Nombre','text',b?.name||'','required')+fld('amount','Importe del periodo','number',b?.amount||'','required min="0"')+fld('monthly','Presupuesto mensual','number',b?.monthlyAmount||'','required min="0"'),async f=>{let c=structuredClone(s),x={...b,id:b?.id||E.uid(),name:f.name,amount:Number(f.amount),monthlyAmount:Number(f.monthly),period:d.slice(0,7),protected:true,protectUntil:b?.protectUntil||E.monthDate(d.slice(0,7),31),spent:b?.spent||0};let i=c.budgets.findIndex(z=>z.id===x.id);if(i<0)c.budgets.push(x);else c.budgets[i]=x;await commit(c);return true});return}if(a==='goal'){let g=s.goals.find(x=>x.id===id);open('Objetivo',fld('name','Nombre','text',g.name)+fld('amount','Monto objetivo','number',g.amount??''),async f=>{let c=structuredClone(s),x=c.goals.find(x=>x.id===id);x.name=f.name;x.amount=f.amount?Number(f.amount):null;await commit(c);return true});return}if(a==='account'||a==='newincome'||a==='buffer'||a==='category'){open('Configuración',a==='buffer'?fld('amount','Colchón','number',s.settings.safetyBuffer||0,'required min="0"'):fld('name','Nombre','text','','required')+(a==='category'?'':fld('amount','Importe','number',0,'required min="0"'))+(a==='newincome'?fld('date','Fecha prevista','date',d,'required'):''),async f=>{let c=structuredClone(s);if(a==='buffer')c.settings.safetyBuffer=Number(f.amount);if(a==='category'&&!c.categories.includes(f.name))c.categories.push(f.name);if(a==='account')c.accounts.push({id:E.uid(),name:f.name,openingBalance:Number(f.amount)});if(a==='newincome')c.incomes.scheduled.push({id:E.uid(),name:f.name,amount:Number(f.amount),date:f.date,status:'expected',confidence:'estimated'});await commit(c);return true});return}if(a==='import'){$('import').click();return}if(a==='demo'){if(s.accounts.length&&!confirm('¿Cargar la demostración y conservar una copia local de la contabilidad actual?'))return;let r=await fetch('demo.json');if(!r.ok)throw Error('Demostración no disponible');await commit(await r.json(),{backup:true});return}if(a==='export'){download(JSON.stringify(s,null,2),'respaldo-finanzas-v2.json','application/json');return}if(a==='csv'){const q=x=>'"'+String(x??'').replace(/^(?:[\s\uFEFF]*[=+@-]|[\t\r\n])/,"'$&").replaceAll('"','""')+'"';download('\ufeff'+['fecha,tipo,concepto,importe,historico,anulado',...s.transactions.map(t=>[t.date,t.type,t.description||t.name,t.amount,t.historical,t.voided].map(q).join(','))].join('\n'),'movimientos.csv','text/csv');return}if(a==='restore'){let old=await read('previous');if(old&&confirm('¿Restaurar el respaldo anterior y sustituir los datos actuales?'))await commit(old,{backup:true});return}if(a==='reset'&&confirm('¿Borrar contabilidad local? Exportá primero.')&&confirm('Confirmá borrado definitivo.')){await commit(E.empty(),{clearBackup:true});tab='Inicio';render()}}
+if(a==='projection'){projectionDays=Number(id);render();return}if(a==='promos'){tab='Promociones';render();return}if(a.startsWith('promo-'))return promo.action(a,id);if(a==='cards'){selectedCard=selectedDebit=null;go('Tarjetas');return}if(['newcard','cardedit','cardstatement','promotion','cardrefund','cardalerts','cardfee'].includes(a)){cardAction(a,id);return}if(a==='tab'){if(id==='Tarjetas')selectedCard=selectedDebit=null;if(id==='Obligaciones')return workspace.action('ob-list');go(id);return}if(a==='expense'||a==='income'||a==='transfer'){movement(a,{account:id||undefined});return}if(a==='salary'){salary();return}if(a==='simulate'){comparePurchase();return}if(a==='recommend'||a==='debts'||a==='calendar'||a==='goals'||a==='expected'||a==='subscriptions'||a==='settings'){tab={recommend:'Recomendaciones',debts:'Deudas',calendar:'Calendario',goals:'Objetivos',expected:'Ingresos previstos',subscriptions:'Suscripciones',settings:'Configuración'}[a];render();return}if(a==='pay'||a==='payrec'){let o=getOb(id);if(o){const amount=a==='payrec'?(E.recommend(s,d).find(x=>x.id===id)?.recommended??0):o.remaining;if(amount)movement('expense',{ob:id,amount,name:o.name})}return}if(a==='receive'){
+    const i=pendingIncome().find(x=>x.id===id);
+    if(i){
+        const account=s.accounts.find(a=>a.id===i.accountId&&!a.archived);
+        movement('income',{inc:id,amount:i.remaining,name:i.name,account:account?.id});
+    }
+    return;
+}
+if(a==='newincome'){openExpectedIncome();return}
+if(a==='income-target'){openIncomeDestination(id);return}
+if(a==='reserve'||a==='reservegoal'){let o=a==='reserve'?getOb(id):s.goals.find(g=>g.id===id);if(o)open('Reserva virtual',fld('amount','Importe','number',o.remaining??o.amount??'','required min="1"'),async f=>{let c=structuredClone(s);E.reserve(c,o.obligationId||id,Number(f.amount),o.name);let v=E.overview(c,d);if(v.raw<0&&!confirm('La reserva deja un déficit. ¿Continuar?'))return false;await commit(c);return true});return}if(a==='release'||a==='undo'||a==='used'){let c=structuredClone(s);if(a==='release')c.reserves.find(r=>r.id===id).released=true;if(a==='undo'){if(!confirm('¿Anular este movimiento? Podés registrarlo de nuevo con los datos correctos.'))return;E.undo(c,id)}if(a==='used')c.subscriptions.find(x=>x.id===id).lastUsedDate=d;await commit(c);return}if(a==='editob'||a==='obligation'){let o=a==='editob'?getOb(id):null;open('Obligación',fld('name','Concepto','text',o?.name||'','required')+fld('amount','Importe total','number',o?.amount||'','required min="1"')+fld('due','Vencimiento (vacío: a acordar)','date',o?.dueDate||'')+select('essential','Prioridad',[['yes','Esencial'],['no','Negociable']]),async f=>{let c=structuredClone(s),x={...o,id:o?.id||E.uid(),name:f.name,amount:Number(f.amount),dueDate:f.due||null,essential:f.essential==='yes',kind:o?.kind||'extraordinary',status:'pending'};if(x.amount<E.paid(c,x.id))throw Error('Menor que pagos registrados');let i=c.obligations.findIndex(z=>z.id===x.id);if(i<0)c.obligations.push(x);else c.obligations[i]=x;await commit(c);return true});if(o)$('f-essential').value=o.essential?'yes':'no';return}if(a==='budget'||a==='newbudget'){let b=E.overview(s,d).budgets.find(b=>b.id===id);open('Presupuesto',fld('name','Nombre','text',b?.name||'','required')+fld('amount','Importe del periodo','number',b?.amount||'','required min="0"')+fld('monthly','Presupuesto mensual','number',b?.monthlyAmount||'','required min="0"'),async f=>{let c=structuredClone(s),x={...b,id:b?.id||E.uid(),name:f.name,amount:Number(f.amount),monthlyAmount:Number(f.monthly),period:d.slice(0,7),protected:true,protectUntil:b?.protectUntil||E.monthDate(d.slice(0,7),31),spent:b?.spent||0};let i=c.budgets.findIndex(z=>z.id===x.id);if(i<0)c.budgets.push(x);else c.budgets[i]=x;await commit(c);return true});return}if(a==='goal'){let g=s.goals.find(x=>x.id===id);open('Objetivo',fld('name','Nombre','text',g.name)+fld('amount','Monto objetivo','number',g.amount??''),async f=>{let c=structuredClone(s),x=c.goals.find(x=>x.id===id);x.name=f.name;x.amount=f.amount?Number(f.amount):null;await commit(c);return true});return}if(a==='account'||a==='buffer'||a==='category'){open('Configuración',a==='buffer'?fld('amount','Colchón','number',s.settings.safetyBuffer||0,'required min="0"'):fld('name','Nombre','text','','required')+(a==='category'?'':fld('amount','Importe','number',0,'required min="0"')),async f=>{let c=structuredClone(s);if(a==='buffer')c.settings.safetyBuffer=Number(f.amount);if(a==='category'&&!c.categories.includes(f.name))c.categories.push(f.name);if(a==='account')c.accounts.push({id:E.uid(),name:f.name,openingBalance:Number(f.amount)});await commit(c);return true});return}if(a==='import'){$('import').click();return}if(a==='demo'){if(s.accounts.length&&!confirm('¿Cargar la demostración y conservar una copia local de la contabilidad actual?'))return;let r=await fetch('demo.json');if(!r.ok)throw Error('Demostración no disponible');await commit(await r.json(),{backup:true});return}if(a==='export'){download(JSON.stringify(s,null,2),'respaldo-finanzas-v2.json','application/json');return}if(a==='csv'){const q=x=>'"'+String(x??'').replace(/^(?:[\s\uFEFF]*[=+@-]|[\t\r\n])/,"'$&").replaceAll('"','""')+'"';download('\ufeff'+['fecha,tipo,concepto,importe,historico,anulado',...s.transactions.map(t=>[t.date,t.type,t.description||t.name,t.amount,t.historical,t.voided].map(q).join(','))].join('\n'),'movimientos.csv','text/csv');return}if(a==='restore'){let old=await read('previous');if(old&&confirm('¿Restaurar el respaldo anterior y sustituir los datos actuales?'))await commit(old,{backup:true});return}if(a==='reset'&&confirm('¿Borrar contabilidad local? Exportá primero.')&&confirm('Confirmá borrado definitivo.')){await commit(E.empty(),{clearBackup:true});tab='Inicio';render()}}
 function download(txt,name,type){let a=document.createElement('a'),url=URL.createObjectURL(new Blob([txt],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 document.addEventListener('click', event => {
     const button = event.target.closest('[data-act]');
@@ -411,7 +470,9 @@ $('theme').onclick = () => {
 $('privacy').onclick = () => changePreference({hideAmounts:!s?.settings.hideAmounts});
 systemTheme.addEventListener('change',()=>{if(s?.settings.theme==='system')render();});
 $('import').onchange=async e=>{try{let f=e.target.files[0];if(!f)return;let data=E.validate(JSON.parse(await f.text()));if(JSON.stringify(s)===JSON.stringify(data)){alert('Este respaldo ya está cargado.');return}if(revision>0&&!confirm('Importar sustituirá los datos actuales, sin duplicarlos. Se conservará una copia local anterior. ¿Continuar?'))return;tab='Inicio';await commit(E.importState(s,data),{backup:true})}catch(x){alert('No se importó: '+x.message)}finally{e.target.value=''}};
-const workspace=createWorkspaceUI({state:()=>s,day:()=>d,esc,M,btn,row,card,fld,select,open,commit,render,getOb,go});
+const workspace=createWorkspaceUI({state:()=>s,day:()=>d,esc,M,btn,row,card,fld,select,open,commit,render,getOb,go,pendingIncome,
+    debitLinked:id=>promo.instruments().filter(c=>c.method==='debit'&&c.accountId===id),
+    debitGuard:()=>promo.revisionGuard()});
 const promo=createPromoUI({state:()=>s,day:()=>d,esc,M,btn,row,card,fld,select,open,snapshot,save,download,render,commit,editDebit:()=>openDebitEditor(null,true)});
 $('promo-import-file').onchange=async e=>{try{if(e.target.files[0])await promo.importFile(e.target.files[0])}catch(x){alert('No se importó: '+x.message)}finally{e.target.value=''}};
 let installPrompt;
