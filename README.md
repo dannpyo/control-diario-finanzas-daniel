@@ -96,3 +96,11 @@ La PWA conserva su dirección, manifiesto, scope, base `control-finanzas-v2` y c
 ### Verificación
 
 `node --test tests/*.test.mjs` ejecuta las pruebas financieras. Con Chromium y Playwright para Python instalados, `python3 tests/browser_smoke.py` prueba el flujo de promociones y los respaldos. `python3 tests/browser_v24.py` usa el commit V2.3 `92ba959` del historial Git y prueba la actualización de la PWA al mismo origen. Incluye comprobaciones en 320, 360, 390, 412, 430 y 1280 px con texto normal y grande. Ambos scripts usan exclusivamente fixtures ficticios.
+
+### Mis tarjetas y cuentas Comecipar
+
+- **Tarjetas → Mis tarjetas** organiza los instrumentos por crédito o débito. Desde la ficha, **Actualizar** permite elegir una plantilla, un color y una ilustración decorativa local, además de editar el alias y los cuatro dígitos opcionales. El cambio de tipo contable se permite en instrumentos sin historial vinculado, con apertura conciliada en cero para pasar de crédito a débito.
+- Las compras de débito usan la cuenta vinculada en el momento del cargo. Si cambiás esa vinculación, los movimientos previos conservan sus cuentas originales. Los reintegros iniciados desde la tarjeta de débito acreditan la cuenta del cargo original. Varias tarjetas pueden representar la misma cuenta.
+- El respaldo financiero incluye las cuentas y el crédito. El **respaldo privado de promociones** conserva los instrumentos de débito, su apariencia, el catálogo y su historial. Para las ilustraciones, usá fondos decorativos sin información bancaria. El archivo documental de promociones sigue separado.
+- En **Cuentas → Editar** podés seleccionar la plantilla Comecipar e indicar Infonet cuando corresponda. Los préstamos se gestionan desde Deudas.
+- `python3 tests/browser_wallet.py` comprueba la actualización desde el commit V2.4 `ef3f90c`, las seis plantillas, el registro y reintegro de débito, el cambio de tipo en ambas direcciones, el almacenamiento de la ilustración y el acceso offline.
