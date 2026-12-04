@@ -1,0 +1,21 @@
+{
+  "accounts": [
+    {"id":"demo","name":"Cuenta BNF de ejemplo","bank":"BNF","type":"bank","openingBalance":400000},
+    {"id":"demo-itau","name":"Cuenta Itaú de ejemplo","bank":"Itaú","type":"bank","openingBalance":200000},
+    {"id":"demo-comecipar","name":"Ahorro Comecipar de ejemplo","bank":"Comecipar","type":"savings","openingBalance":150000},
+    {"id":"demo-continental","name":"Cuenta Continental de ejemplo","bank":"Continental","type":"bank","openingBalance":120000},
+    {"id":"demo-eko","name":"Cuenta Eko de ejemplo","bank":"Eko","type":"bank","openingBalance":80000},
+    {"id":"demo-cash","name":"Efectivo de ejemplo","type":"cash","openingBalance":50000},
+    {"id":"demo-other","name":"Otras cuentas de ejemplo","type":"other","openingBalance":0}
+  ],
+  "cards": [
+    {"id":"demo-bnf-visa","name":"Visa Clásica de ejemplo","bank":"BNF","brand":"Visa","productCategory":"Clásica","creditLimit":800000,"currentDebt":0,"closingDay":12,"dueDay":4},
+    {"id":"demo-basa-mastercard","name":"Mastercard de ejemplo","bank":"Basa","brand":"Mastercard","productCategory":"Afinidad Farmacenter","creditLimit":600000,"currentDebt":0,"closingDay":12,"dueDay":4},
+    {"id":"demo-continental-mastercard","name":"Mastercard Clásica de ejemplo","bank":"Continental","brand":"Mastercard","productCategory":"Clásica","creditLimit":700000,"currentDebt":0,"closingDay":12,"dueDay":4},
+    {"id":"demo-continental-visa","name":"Visa Oro de ejemplo","bank":"Continental","brand":"Visa","productCategory":"Oro Institucional","creditLimit":1200000,"currentDebt":0,"closingDay":12,"dueDay":4}
+  ],
+  "debitCards": [
+    {"id":"demo-debit-itau","name":"Débito Itaú de ejemplo","bank":"Itaú","brand":"Mastercard","level":"Débito IPS","accountId":"demo-itau"},
+    {"id":"demo-debit-eko","name":"Débito Eko de ejemplo","bank":"Eko","brand":"Mastercard","level":"Mastercard Débito","accountId":"demo-eko"}
+  ]
+}

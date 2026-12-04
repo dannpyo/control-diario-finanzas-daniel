@@ -78,7 +78,7 @@ def run(browser, url, site, screenshots):
     for filename in asset_list():
         shutil.copy(ROOT / filename, site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':9'))&&!keys.some(k=>k.endsWith(':8')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':10'))&&!keys.some(k=>k.endsWith(':8')))")
     context.set_offline(True)
     page.reload()
     balance(page, 3510000)

@@ -12,13 +12,26 @@ async function saveDebit(profile,guard){
     else next.debitCards.push(profile);
     await set(next,{guard});
 }
+async function saveAlongsideBook(next,saveBook) {
+    await saveBook({...revisionGuard(),value:next});
+    catalog=next;
+    revision++;
+}
 async function moveDebitProfile(profile,id,saveBook) {
     const next=structuredClone(catalog);
     next.debitCards=(next.debitCards||[]).filter(c=>c.id!==id);
     if(profile)next.debitCards.push(profile);
-    await saveBook({...revisionGuard(),value:next});
-    catalog=next;
-    revision++;
+    await saveAlongsideBook(next,saveBook);
+}
+async function addDemoDebitProfiles(profiles,saveBook) {
+    const next=structuredClone(catalog);
+    next.debitCards??=[];
+    for(const profile of profiles){
+        if(!next.debitCards.some(c=>c.id===profile.id || c.accountId===profile.accountId&&P.norm(c.bank)===P.norm(profile.bank))){
+            next.debitCards.push(profile);
+        }
+    }
+    await saveAlongsideBook(next,saveBook);
 }
 const fieldOptions=(values)=>[['','Todos'],...Array.from(new Set(values.filter(Boolean))).map(x=>[x,x])];
 async function init(){const stored=await snapshot('promotions-catalog-v1');catalog=stored.value??P.empty();revision=stored.revision;}
@@ -76,4 +89,4 @@ async function importFile(file) {
             return true;
         }, 'Importar catálogo');
 }
-function paymentFields(){return select('modality','Modalidad',[['','Sin confirmar'],['physical','Tarjeta física'],['qr','QR'],['google_pay','Google Pay'],['apple_pay','Apple Pay'],['merchant_app','App del comercio'],['online','Online']])+select('processor','Procesadora',[['','Sin confirmar'],['bancard_infonet','Bancard / Infonet'],['dinelco','Dinelco'],['other','Otra']])+select('productKind','Producto / servicio',[['','Sin confirmar'],['medication','Medicamento'],['selected_product','Producto seleccionado'],['consultation','Consulta'],['diagnostic','Diagnóstico elegible']])+fld('actualCharge','Cargo real confirmado (beneficio hasta X%)','number','','min="0"')+fld('rebateBaseConfirmed','Base de reintegro confirmada, si corresponde','number','','min="0"')+fld('eligiblePurchaseAmount','Base del tope de compras confirmada','number','','min="0"')+select('conditionsConfirmed','¿Verificaste condiciones y exclusiones?',[['no','No / pendiente'],['yes','Sí']])} function paymentContext(f){let num=k=>f[k]===''||f[k]==null?undefined:Number(f[k]);return {modality:f.modality,processor:f.processor,productKind:f.productKind,actualCharge:num('actualCharge'),rebateBaseConfirmed:num('rebateBaseConfirmed'),eligiblePurchaseAmount:num('eligiblePurchaseAmount'),conditionsConfirmed:f.conditionsConfirmed==='yes'}} return {paymentFields,paymentContext,init,view,action,importFile,opts,find,instruments,debitOptions,instFor,list,saveDebit,canUseDebit,revisionGuard,moveDebitProfile};}
+function paymentFields(){return select('modality','Modalidad',[['','Sin confirmar'],['physical','Tarjeta física'],['qr','QR'],['google_pay','Google Pay'],['apple_pay','Apple Pay'],['merchant_app','App del comercio'],['online','Online']])+select('processor','Procesadora',[['','Sin confirmar'],['bancard_infonet','Bancard / Infonet'],['dinelco','Dinelco'],['other','Otra']])+select('productKind','Producto / servicio',[['','Sin confirmar'],['medication','Medicamento'],['selected_product','Producto seleccionado'],['consultation','Consulta'],['diagnostic','Diagnóstico elegible']])+fld('actualCharge','Cargo real confirmado (beneficio hasta X%)','number','','min="0"')+fld('rebateBaseConfirmed','Base de reintegro confirmada, si corresponde','number','','min="0"')+fld('eligiblePurchaseAmount','Base del tope de compras confirmada','number','','min="0"')+select('conditionsConfirmed','¿Verificaste condiciones y exclusiones?',[['no','No / pendiente'],['yes','Sí']])} function paymentContext(f){let num=k=>f[k]===''||f[k]==null?undefined:Number(f[k]);return {modality:f.modality,processor:f.processor,productKind:f.productKind,actualCharge:num('actualCharge'),rebateBaseConfirmed:num('rebateBaseConfirmed'),eligiblePurchaseAmount:num('eligiblePurchaseAmount'),conditionsConfirmed:f.conditionsConfirmed==='yes'}} return {paymentFields,paymentContext,init,view,action,importFile,opts,find,instruments,debitOptions,instFor,list,saveDebit,canUseDebit,revisionGuard,moveDebitProfile,addDemoDebitProfiles};}

@@ -1,10 +1,10 @@
 const scope = self.registration.scope;
 const prefix = `finance-v2:${scope}:`;
-const cacheName = prefix + '9';
+const cacheName = prefix + '10';
 const files = [
     './', './index.html', './style.css', './app.mjs', './engine.mjs', './cards.mjs',
     './finance.mjs', './wallet.mjs', './workspace-ui.mjs', './ui.mjs', './promotions.mjs', './promo-ui.mjs', './storage.mjs', './manifest.json',
-    './icon-192.png', './icon-512.png', './demo.json', './promotions-demo.json'
+    './icon-192.png', './icon-512.png', './demo.json', './wallet-demo.json', './promotions-demo.json'
 ];
 const shell = new Set(files.map(file => new URL(file, scope).href));
 
