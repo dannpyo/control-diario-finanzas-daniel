@@ -66,6 +66,12 @@ Más → Promociones bancarias (o Configuración). Importá el archivo independi
 - Para topes por cuenta de tarjeta, configurar `cardAccountId` como alias LOCAL no identificable (ej. `cuenta-a`), igual para titular y adicionales. No es cuenta bancaria de débito. Si no se confirma, el motor advierte; no cambiar alias después de registrar compras sin conciliar el historial. Los topes estimados solo contemplan compras registradas.
 - `creditBusinessDays` y `creditBusinessHours` generan una fecha orientativa excluyendo fines de semana; no contempla feriados ni hora de corte. Confirmar fecha real manualmente. Nunca sumar reintegros esperados al saldo.
 - Los registros pendientes aparecen en el catálogo con advertencias, no como sugerencias automáticas sin condiciones. La lista de comercios no garantiza sucursales. En compras con descuento, ingresar precio antes de descuento y cotejar cargo final con comprobante; si no coincide, registrar el cargo real sin promoción o corregir la condición documentada.
-- Próximas mejoras: validación de navegador (persistencia, instalación y offline), editor visual avanzado, conciliación de consumo externo/feriados, revisión de condiciones especiales y automatización de cuotas. El módulo no sustituye términos del emisor.
+- Próximas mejoras: instalación en Android físico, editor visual avanzado, conciliación de consumo externo/feriados, revisión de condiciones especiales y automatización de cuotas. El módulo no sustituye términos del emisor.
 
 modalityBonusPoints es información adicional: no se vuelve a sumar a rateByModality (tasa total).
+
+### Respaldo y pruebas de navegador
+
+- En **Más → Promociones bancarias → Respaldo privado de promociones** podés guardar el catálogo, los instrumentos de débito y el historial local. En una instalación nueva, restaurá primero el respaldo financiero para recuperar las cuentas asociadas. La exportación documental sigue separada.
+- Si otra pestaña guardó cambios, recargá antes de repetir la operación. La aplicación conserva los cambios de la pestaña que guardó primero.
+- Ejecutá `node --test tests/*.test.mjs` para validar el motor. Con Chromium y Playwright para Python instalados, ejecutá `python3 tests/browser_smoke.py` para probar la ruta de proyecto, el flujo ficticio en móvil y escritorio, los respaldos y la actualización offline. La instalación en un Android físico requiere una comprobación manual.
