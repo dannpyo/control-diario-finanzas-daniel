@@ -12,7 +12,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_smoke import ROOT, balance, click, export_json, submit, upload, wait_for
+from browser_smoke import ROOT, balance, click, open_promo_admin, export_json, submit, upload, wait_for
 from browser_v24 import UpgradeHandler, asset_list, check_layout
 
 BASELINE = "ef3f90c"
@@ -32,6 +32,7 @@ def finance_export(page):
 def private_export(page):
     click(page, "tab", "Más")
     click(page, "promos")
+    open_promo_admin(page)
     page.get_by_text("Respaldo privado de promociones", exact=True).click()
     return export_json(page, "promo-private-export")
 
@@ -90,7 +91,7 @@ def run(browser, url, site, screenshots):
     for filename in asset_list():
         shutil.copy(ROOT / filename, site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys => keys.some(k=>k.endsWith(':10')) && !keys.some(k=>k.endsWith(':6')))")
+    wait_for(page, "caches.keys().then(keys => keys.some(k=>k.endsWith(':11')) && !keys.some(k=>k.endsWith(':6')))")
     context.set_offline(True)
     page.reload()
     balance(page, 1000000)

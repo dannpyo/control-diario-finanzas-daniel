@@ -17,6 +17,18 @@ const paths = {
     eye:'<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
     settings:'<path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-7 2v4"/>',
     back:'<path d="m12 5-7 7 7 7M5 12h15"/>',
+    fuel:'<path d="M4 21V4h10v17M2 21h14M6 7h6v5H6m8 4h2l2 2h2v-7l-3-4m3 4h-2V8"/>',
+    basket:'<path d="m3 10 2 10h14l2-10zM7 10l3-6m7 6-3-6M9 13v4m6-4v4"/>',
+    pill:'<path d="M6 9l6-6a5 5 0 0 1 7 7l-6 6a5 5 0 1 1-7-7zm2-2 7 7"/>',
+    fork:'<path d="M5 3v6a3 3 0 0 0 6 0V3m-3 0v18m11-18v18m0-18c-3 2-4 6-4 10h4"/>',
+    shirt:'<path d="m9 4-5 2-2 5 4 2 1-2v9h10v-9l1 2 4-2-2-5-5-2a3 3 0 0 1-6 0z"/>',
+    plane:'<path d="m3 13 8-2V5a2 2 0 0 1 4 0v6l6 2v2l-6-1v4l2 2-4-1-4 1 2-2v-4l-8 1z"/>',
+    health:'<path d="M12 20 4 12a5 5 0 1 1 8-6 5 5 0 1 1 8 6zM4 11h4l2-3 3 6 2-3h5"/>',
+    devices:'<path d="M3 16V5h18v11M1 19h22M8 16h8"/><rect x="3" y="5" width="18" height="11" rx="1"/>',
+    beauty:'<path d="M12 2c0 6-4 10-9 10 5 0 9 4 9 10 0-6 4-10 9-10-5 0-9-4-9-10z"/>',
+    vehicle:'<path d="m5 10 2-5h10l2 5 2 3v5H3v-5zM6 14h2m8 0h2M5 18v2m14-2v2M5 10h14"/>',
+    event:'<path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zm8 0v3m0 2v2m0 2v3"/>',
+    book:'<path d="M12 20c-3-2-6-2-10-2V4c4 0 7 0 10 2 3-2 6-2 10-2v14c-4 0-7 0-10 2zm0-14v14"/>',
     download:'<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>'
 };
 export const iconNames = {bank:'Banco',wallet:'Billetera',goal:'Objetivo',card:'Tarjeta',tags:'Compras',calendar:'Calendario'};
