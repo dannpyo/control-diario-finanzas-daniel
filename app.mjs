@@ -104,7 +104,7 @@ function render() {
     if(!s.accounts.length && tab==='Inicio'){
         $('app').innerHTML=card('Bienvenido','<p>Tu información se guarda en este dispositivo. Importá tu respaldo privado o creá una cuenta.</p>'
             +'<div class="actions">'+btn('Importar respaldo','import','','primary')+btn('Cargar demostración','demo')
-            +btn('Crear cuenta','account-edit')+btn('Promociones bancarias','promos')+'</div>');
+            +btn('Crear cuenta','account-edit')+btn('Promociones y beneficios','promos')+'</div>');
         return;
     }
 if(tab==='Tarjetas'){h=cardsView(v)}
@@ -141,7 +141,7 @@ if(tab==='Ingresos previstos')h=expectedIncomeView();
 if(tab==='Suscripciones') h=workspace.subscriptionsView();
 if(tab==='Configuración') h=card('Configuración','<div class="actions">'+btn('Apariencia','appearance','','primary')
     +btn('Agregar cuenta','account-edit')+btn('Colchón de seguridad','buffer')+btn('Agregar categoría','category')
-    +btn('Promociones bancarias','promos')+btn('Respaldos','tab','Respaldos')+'</div>')
+    +btn('Promociones y beneficios','promos')+btn('Respaldos','tab','Respaldos')+'</div>')
     +section('Administrar datos locales',btn('Borrar datos locales','reset'));
 $('app').innerHTML=h||card('Sin datos','<p>Sin registros.</p>')}
 const pendingIncome = () => E.incomes(s,d,E.addDays(d,62),{includePending:true});
@@ -429,7 +429,7 @@ if(a==='debit-buy'){
 if(a==='card-buy'){movement('expense',{card:id});return}
 if(a==='accounts'||a==='appearance'||a==='pending'||a==='tx-edit'||a.startsWith('loan-')||
    /^(account-|ob-|goal-|sub-|calendar-|task-)/.test(a)) return workspace.action(a,id);
-if(a==='projection'){projectionDays=Number(id);render();return}if(a==='promos'){tab='Promociones';render();return}if(a.startsWith('promo-'))return promo.action(a,id);if(a==='cards'){selectedCard=selectedDebit=null;go('Tarjetas');return}if(['newcard','cardedit','cardstatement','promotion','cardrefund','cardalerts','cardfee'].includes(a)){cardAction(a,id);return}if(a==='tab'){if(id==='Tarjetas')selectedCard=selectedDebit=null;if(id==='Obligaciones')return workspace.action('ob-list');go(id);return}if(a==='expense'||a==='income'||a==='transfer'){movement(a,{account:id||undefined});return}if(a==='salary'){salary();return}if(a==='simulate'){comparePurchase();return}if(a==='recommend'||a==='debts'||a==='calendar'||a==='goals'||a==='expected'||a==='subscriptions'||a==='settings'){tab={recommend:'Recomendaciones',debts:'Deudas',calendar:'Calendario',goals:'Objetivos',expected:'Ingresos previstos',subscriptions:'Suscripciones',settings:'Configuración'}[a];render();return}if(a==='pay'||a==='payrec'){let o=getOb(id);if(o){const amount=a==='payrec'?(E.recommend(s,d).find(x=>x.id===id)?.recommended??0):o.remaining;if(amount)movement('expense',{ob:id,amount,name:o.name})}return}if(a==='receive'){
+if(a==='projection'){projectionDays=Number(id);render();return}if(a==='promos'){tab='Promociones';render();return}if(a==='promo-detail'&&tab==='Calendario'){tab='Promociones';render()}if(a.startsWith('promo-'))return promo.action(a,id);if(a==='cards'){selectedCard=selectedDebit=null;go('Tarjetas');return}if(['newcard','cardedit','cardstatement','promotion','cardrefund','cardalerts','cardfee'].includes(a)){cardAction(a,id);return}if(a==='tab'){if(id==='Tarjetas')selectedCard=selectedDebit=null;if(id==='Obligaciones')return workspace.action('ob-list');go(id);return}if(a==='expense'||a==='income'||a==='transfer'){movement(a,{account:id||undefined});return}if(a==='salary'){salary();return}if(a==='simulate'){comparePurchase();return}if(a==='recommend'||a==='debts'||a==='calendar'||a==='goals'||a==='expected'||a==='subscriptions'||a==='settings'){tab={recommend:'Recomendaciones',debts:'Deudas',calendar:'Calendario',goals:'Objetivos',expected:'Ingresos previstos',subscriptions:'Suscripciones',settings:'Configuración'}[a];render();return}if(a==='pay'||a==='payrec'){let o=getOb(id);if(o){const amount=a==='payrec'?(E.recommend(s,d).find(x=>x.id===id)?.recommended??0):o.remaining;if(amount)movement('expense',{ob:id,amount,name:o.name})}return}if(a==='receive'){
     const i=pendingIncome().find(x=>x.id===id);
     if(i){
         const account=s.accounts.find(a=>a.id===i.accountId&&!a.archived);
@@ -491,7 +491,7 @@ $('theme').onclick = () => {
 $('privacy').onclick = () => changePreference({hideAmounts:!s?.settings.hideAmounts});
 systemTheme.addEventListener('change',()=>{if(s?.settings.theme==='system')render();});
 $('import').onchange=async e=>{try{let f=e.target.files[0];if(!f)return;let data=E.validate(JSON.parse(await f.text()));if(JSON.stringify(s)===JSON.stringify(data)){alert('Este respaldo ya está cargado.');return}if(revision>0&&!confirm('Importar sustituirá los datos actuales, sin duplicarlos. Se conservará una copia local anterior. ¿Continuar?'))return;tab='Inicio';await commit(E.importState(s,data),{backup:true})}catch(x){alert('No se importó: '+x.message)}finally{e.target.value=''}};
-const workspace=createWorkspaceUI({state:()=>s,day:()=>d,esc,M,btn,row,card,fld,select,open,commit,render,getOb,go,pendingIncome,
+const workspace=createWorkspaceUI({memberCalendar:(first,last)=>promo.memberCalendar(first,last),state:()=>s,day:()=>d,esc,M,btn,row,card,fld,select,open,commit,render,getOb,go,pendingIncome,
     debitLinked:id=>promo.instruments().filter(c=>c.method==='debit'&&c.accountId===id),
     debitGuard:()=>promo.revisionGuard()});
 const promo=createPromoUI({state:()=>s,day:()=>d,esc,M,btn,row,card,fld,select,open,snapshot,save,download,render,commit,editDebit:()=>openDebitEditor(null,true)});

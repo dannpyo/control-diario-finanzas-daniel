@@ -1,6 +1,8 @@
 import * as P from './promotions.mjs';
 import * as E from './engine.mjs';
 
+import {memberOffer,providerName,hasMemberDates} from './memberships.mjs';
+
 export const categories = [
     ['fuel','Combustible','fuel','amber',[['Estaciones de servicio','estacion(?:es)? de servicio|gasolineras?'],['Nafta y carburantes','nafta|gasolina|combustibles?|carburantes?|diesel']]] ,
     ['grocery','Supermercados','basket','emerald',[['Mayoristas','mayoristas?'],['Despensas y frigoríficos','despensas?|frigorificos?|carnicerias?'],['Supermercados','supermercados?|minimercados?|almacenes?|grocery']]] ,
@@ -54,7 +56,7 @@ export const dateFilters = [
 ];
 
 export function nextDate(p, today) {
-    if (['archived','inactive'].includes(p.status)) return null;
+    if (['archived','inactive'].includes(p.status) || memberOffer(p)&&!hasMemberDates(p)) return null;
     const start=p.startDate>today?p.startDate:today;
     if (!start || p.endDate&&p.endDate<start) return null;
     if (p.eligibleDates?.length) return [...p.eligibleDates].sort().find(d=>d>=start&&P.validDate(p,d))||null;
@@ -71,7 +73,7 @@ export const instrumentKey = c => (c.method||'credit')+':'+c.id;
 
 export function compatibility(p, instrument) {
     const method = instrument.method||'credit';
-    if (P.norm(p.bank)!==P.norm(instrument.bank)
+    if (memberOffer(p) || P.norm(p.bank)!==P.norm(instrument.bank)
         || p.paymentMethod&&p.paymentMethod!=='both'&&p.paymentMethod!==method) return null;
     if (P.eligible(p,instrument)) {
         const restrictionsKnown = [p.eligibleCards,p.eligibleLevels,p.eligibleBrands].some(Array.isArray);
@@ -90,9 +92,9 @@ export const highestRate = p => Math.max(-1,...[
     p.percent,p.directPercent,p.directMaxPercent,p.maxAdvertisedPercent,...Object.values(p.rateByModality||{})
 ].filter(Number.isFinite));
 
-export function matchesSearch(p, classification, query) {
+export function matchesSearch(p, classification, query, provider='') {
     if (!fold(query)) return true;
-    const index = fold([p.merchant,...texts(p.merchants),p.bank,p.category,categoryLabel(classification.category),
+    const index = fold([provider,p.merchant,...texts(p.merchants),p.bank,p.category,categoryLabel(classification.category),
         classification.subcategory,p.subcategory,...texts(p.subcategories),...texts(p.categoryAliases),
         p.product,p.productKind,...texts(p.products),p.service,...texts(p.services),
         ...texts(p.branches),...Object.entries(p.branchDirectory||{}).flatMap(([merchant,branches])=>[merchant,...texts(branches)]),
@@ -103,7 +105,8 @@ export function matchesSearch(p, classification, query) {
 
 function matchesDate(entry, today, range) {
     const {promotion:p,next} = entry;
-    if (range==='all') return true;
+    if (!range||range==='all') return true;
+    if(memberOffer(p)&&!hasMemberDates(p))return false;
     if (range==='today') return next===today;
     if (range==='tomorrow') return P.validDate(p,E.addDays(today,1));
     if (range==='week') return next && next<=E.addDays(today,6);
@@ -120,13 +123,14 @@ function validity(p,today) {
     return 'active';
 }
 
-export function searchCatalog(promotions, instruments, filters, today, overrides={}) {
+export function searchCatalog(promotions, instruments, filters, today, overrides={}, catalog={}) {
     const counts=Object.fromEntries([['all',0],...categories.map(c=>[c.id,0])]);
     const subcategories=new Map(), hits=[], seen=new Set();
     for (const p of promotions) {
         if (seen.has(p.id)) continue;
         seen.add(p.id);
-        if (filters.bank && P.norm(p.bank)!==P.norm(filters.bank)
+        if (filters.provider && (p.providerId||'bank:'+P.norm(p.bank))!==filters.provider
+            || filters.bank && P.norm(p.bank)!==P.norm(filters.bank)
             || filters.type && p.type!==filters.type
             || filters.verification && (p.verification==='verified'?'verified':'pending')!==filters.verification
             || filters.validity && validity(p,today)!==filters.validity
@@ -134,8 +138,9 @@ export function searchCatalog(promotions, instruments, filters, today, overrides
             || filters.merchant && !P.merchantMatches(p,filters.merchant,true)
             || filters.branch && !P.branchMatches(p,filters.branch,filters.merchant)) continue;
         const classification=classify(p,overrides);
-        if (!matchesSearch(p,classification,filters.query)) continue;
-        const next=nextDate(p,today);
+        if (!matchesSearch(p,classification,filters.query,providerName(catalog,p))) continue;
+        if(filters.onDate&&(memberOffer(p)&&!hasMemberDates(p)||!P.validDate(p,filters.onDate)))continue;
+        const next=nextDate(p,filters.onDate||today);
         const item={promotion:p,next,...classification,contacts:[]};
         if (!matchesDate(item,today,filters.range)) continue;
         item.contacts=instruments.map(card=>({card,status:compatibility(p,card)})).filter(match=>match.status);
