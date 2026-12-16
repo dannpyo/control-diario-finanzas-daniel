@@ -1,8 +1,10 @@
 import {categories,categoryLabel,classify,dateFilters,estimatePromotion,instrumentKey,searchCatalog,sortPromotions,nextDate,compatibility} from './promo-search.mjs';
 import {displayDates as D, icon, labelStatus as status} from './ui.mjs';
 import * as P from './promotions.mjs';import * as E from './engine.mjs';
+import * as B from './memberships.mjs';
+import {createMemberUI,membershipQuote} from './member-ui.mjs';
 export function createPromoUI(ctx){
-    const emptyFilters={range:'all',query:'',bank:'',category:'',subcategory:'',merchant:'',branch:'',
+    const emptyFilters={range:'all',onDate:'',provider:'',query:'',bank:'',category:'',subcategory:'',merchant:'',branch:'',
         card:'',min:'',type:'',verification:'',validity:'',onlyMine:false,sort:'next'};
     let catalog=P.empty(),revision,filters={...emptyFilters,range:'today'};
     let purchase,cachedPurchase,cachedBook,cachedCatalog;
@@ -10,10 +12,12 @@ export function createPromoUI(ctx){
     const {esc,M,btn,row,card,fld,select,open,snapshot,save,download}=ctx;
     const state=()=>ctx.state(),day=()=>ctx.day();
     const set=async(c,options)=>{revision=await save(c,'promotions-catalog-v1',revision,options);catalog=c;ctx.render()};
+    const members=createMemberUI({...ctx,get:()=>catalog,set,day});
+    const providerName=p=>B.providerName(catalog,p);
     const instruments=()=>[...state().cards.map(c=>({...c,method:'credit'})),...(catalog.debitCards||[]).map(c=>({...c,method:'debit'}))];
     const list=()=>catalog.promotions;
     const find=id=>list().find(p=>p.id===id);
-    const opts=()=>list().filter(p=>p.status!=='archived').map(p=>[p.id,`${p.merchant} · ${p.bank} · ${rateLabel(p)}${p.verification!=='verified'?' · pendiente':''}`]);
+    const opts=()=>list().filter(p=>p.status!=='archived'&&!B.memberOffer(p)).map(p=>[p.id,`${p.merchant} · ${p.bank} · ${rateLabel(p)}${p.verification!=='verified'?' · pendiente':''}`]);
     const canUseDebit=c=>c?.method==='debit'&&state().accounts.some(a=>a.id===c.accountId&&!a.archived);
 const debitOptions=()=>instruments().filter(canUseDebit).map(c=>['debitcard:'+c.id,c.name]);
 const instFor=value=>instruments().find(c=>(c.method==='credit'?'card:':'debitcard:')+c.id===value);
@@ -62,7 +66,7 @@ const chooser=(key,label,options)=>select(key,label,options,filters[key])
 
 function dateControls(){
     return dateFilters.slice(0,5).map(([key,label])=>`<button type="button" data-act="promo-range" data-id="${key}"
-        aria-pressed="${filters.range===key}">${label}</button>`).join('');
+        aria-pressed="${!filters.onDate&&filters.range===key}">${label}</button>`).join('');
 }
 
 function categoryControls(result){
@@ -102,6 +106,7 @@ function promotionStatus(p,d){
 }
 
 function eligibilityLabel(item){
+    if(B.memberOffer(item.promotion))return 'Membresía · '+providerName(item.promotion);
     const known=item.contacts.filter(c=>c.status==='confirmed');
     if (known.length) return known.map(c=>c.card.name).join(' · ');
     if (item.contacts.length) return 'Elegibilidad por verificar';
@@ -111,6 +116,7 @@ function eligibilityLabel(item){
 
 function capLabel(item){
     const {promotion:p,next,contacts}=item;
+    if(B.memberOffer(p))return p.perPurchaseCap!=null?'Tope por compra '+M(p.perPurchaseCap):p.noCapsConfirmed?'Sin tope documentado':'Tope por confirmar';
     if(!p.capScope)return 'Tope por confirmar';
     const limits=contacts.filter(({status})=>status==='confirmed').map(({card})=>
         P.quote(state(),p,card,{amount:1,date:next||day()}).remaining).filter(value=>value!==null);
@@ -125,7 +131,7 @@ function resultCard(item){
         <button type="button" class="promo-result-trigger" data-act="promo-detail" data-id="${esc(p.id)}">
             <span class="promo-result-head"><span class="tile-icon">${icon('tags')}</span><span>
                 <strong>${esc(p.merchant)}</strong><small>${esc(categoryLabel(item.category))}${item.subcategory?' · '+esc(item.subcategory):''}</small>
-            </span><span class="promo-bank">${icon('bank')} ${esc(p.bank)}</span></span>
+            </span><span class="promo-bank">${icon('bank')} ${esc(providerName(p))}</span></span>
             <span class="promo-result-meta"><b>${esc(rateLabel(p))}</b><small>${esc(typeLabels[p.type])} · ${promotionStatus(p,d)}</small></span>
             <span class="promo-result-meta"><small>${esc(eligibilityLabel(item))}</small><small>${esc(capLabel(item))}</small></span>
             <span class="promo-result-meta"><small>${item.next?'Próxima fecha '+D(item.next):'Sin fecha disponible'} · ${esc(dateLabel(p))}</small></span>
@@ -142,6 +148,12 @@ function savingsAndComparisons(result){
     }
     for(const item of result.items){
         const p=item.promotion;
+        if(B.memberOffer(p)){
+            const result=membershipQuote(catalog,p,purchase);
+            perCard.set('member:'+p.id,{p,result});
+            if(!result.warning)scores.set(p.id,result.direct);
+            continue;
+        }
         for(const {card} of item.contacts){
             const key=instrumentKey(card);
             if(filters.card&&key!==filters.card)continue;
@@ -159,10 +171,14 @@ function savingsAndComparisons(result){
 }
 
 function comparisonContent(best){
-    if(!purchase)return '<p>Ingresá un importe para comparar las tarjetas registradas con la categoría o el comercio que estés viendo.</p>';
+    if(!purchase)return '<p>Ingresá un importe para comparar las membresías y tarjetas registradas con la categoría o el comercio que estés viendo.</p>';
     const instrumentsToShow=instruments().filter(c=>!filters.card||instrumentKey(c)===filters.card);
     return row('Importe original',M(purchase.amount),'Compra prevista '+D(purchase.date))
         +'<p class="muted">El comparador evalúa el cargo completo antes de acreditar reintegros.</p>'
+        +[...best.values()].filter(option=>B.memberOffer(option.p)).map(({p,result})=>
+            row(providerName(p)+' · '+p.merchant,result.warning||M(result.direct),
+                result.warning?'Descuento de socio pendiente':'Descuento de socio · costo neto '+M(result.net))
+            +row('Acumulación',B.stackingLabel(p))).join('')
         +(instrumentsToShow.length?instrumentsToShow.map(c=>{
             const option=best.get(instrumentKey(c));
             const quote=option?.quote;
@@ -175,7 +191,7 @@ function comparisonContent(best){
                 +option.conditions.map(w=>`<p class="muted">${esc(w)}</p>`).join('')
                 :'<p>Sin promociones compatibles con estos filtros.</p>';
             return `<article class="entry promo-comparison"><h3>${esc(c.name)}</h3>${body}</article>`;
-        }).join(''):'<p>Registrá una tarjeta para comparar.</p>');
+        }).join(''):best.size?'':'<p>Sin instrumentos compatibles para comparar.</p>');
 }
 
 function filterCount(result) {
@@ -205,7 +221,7 @@ function refresh(){
     const root=document.getElementById('promo-search-panel');
     if(!root)return;
     const updates = document.getElementById('promo-results');
-    const result=searchCatalog(list(),instruments(),filters,day(),catalog.categoryOverrides);
+    const result=searchCatalog(list(),instruments(),filters,day(),catalog.categoryOverrides,catalog);
     const {scores,perCard}=savingsAndComparisons(result);
     const focused=document.activeElement;
     const categoryFocus=focused?.dataset.act==='promo-category'?focused.dataset.id:null;
@@ -234,6 +250,7 @@ function changeFilter(event){
     if(!key||!control.closest('#promo-search-panel'))return;
     if(event.type==='input'&&key!=='query'||event.type==='change'&&key==='query')return;
     filters[key]=control.type==='checkbox'?control.checked:control.value;
+    if(key==='onDate'&&filters.onDate)filters.range='all';
     refresh();
 }
 document.addEventListener('input',changeFilter);
@@ -241,14 +258,16 @@ document.addEventListener('change',changeFilter);
 
 function view(){
     const s=state(),d=day();
-    const result=searchCatalog(list(),instruments(),filters,d,catalog.categoryOverrides);
+    const result=searchCatalog(list(),instruments(),filters,d,catalog.categoryOverrides,catalog);
     const {scores,perCard}=savingsAndComparisons(result);
-    let h=card('Promociones bancarias',`<div id="promo-search-panel">
+    let h=card('Promociones y beneficios',`<div id="promo-search-panel">
         <label for="promo-query">Buscar promociones</label>
         <input id="promo-query" type="search" data-promo-filter="query" value="${esc(filters.query)}"
             placeholder="Comercio, banco, producto o sucursal" autocomplete="off">
         <div class="chips promo-date-buttons" id="promo-date-buttons" role="group" aria-label="Fecha de compra">${dateControls()}</div>
         <div class="promo-select-grid">
+            <div><label for="promo-date-filter">Día específico</label><input type="date" id="promo-date-filter" data-promo-filter="onDate" value="${esc(filters.onDate)}"></div>
+            <div>${chooser('provider','Proveedor',[['','Todos'],...B.providers(catalog).map(p=>[p.id,p.name]),...fieldOptions(list().filter(p=>!p.providerId).map(p=>p.bank)).slice(1).map(([bank])=>['bank:'+P.norm(bank),bank])])}</div>
             <div>${chooser('bank','Banco',fieldOptions(list().map(p=>p.bank)))}</div>
             <div>${chooser('card','Tarjeta',[['','Todas'],...instruments().map(c=>[instrumentKey(c),c.name])])}</div>
         </div>
@@ -265,17 +284,17 @@ function view(){
         </div><p id="promo-order-hint" class="muted promo-note">${orderHint()}</p>
     </div>`);
     h+=card('Resultados',`<div id="promo-results" class="promo-result-grid">${fullResults(result,scores)}</div>`);
-    h+=card('Comparador de tarjetas',`<div class="actions promo-actions">
+    h+=card('Comparador de tarjetas y membresías',`<div class="actions promo-actions">
         ${btn(purchase?'Cambiar importe y condiciones':'Ingresar importe','promo-compare','','primary')}
         ${btn('Simulador de compra completo','simulate')}</div>
         <div id="promo-comparison">${comparisonContent(perCard)}</div>`);
-    h+=followUp(s,d);
+    h+=members.panel()+followUp(s,d);
     h+=`<details class="card disclosure" id="promo-admin"><summary>Administración del catálogo</summary>
         <div class="actions promo-actions">${btn('Importar promociones JSON','promo-import')}${btn('Exportar catálogo','promo-export')}
         ${btn('Promoción manual','promo-edit')}${btn('Tarjetas de débito','promo-debit')}
         ${btn('Archivar vencidas','promo-archive')}${btn('Historial','promo-history')}</div>
         <details><summary>Respaldo privado de promociones</summary>
-        <p>Incluye el catálogo, las tarjetas de débito locales, las clasificaciones manuales y el historial.</p>
+        <p>Incluye el catálogo, las tarjetas de débito locales, las membresías, los descuentos obtenidos, las cuotas pagadas, las clasificaciones manuales y el historial.</p>
         ${btn('Exportar respaldo privado de promociones','promo-private-export')}
         ${btn('Restaurar respaldo privado de promociones','promo-import')}</details></details>`;
     return h;
@@ -291,9 +310,9 @@ function followUp(s,d){
         +btn('Actualizar estado','promo-claim',x.t.id)+btn('Acreditar reintegro','promo-refund',x.t.id)).join('')
         ||'<p>Sin reintegros registrados.</p>');
     for(const [label,period] of [['Mensual',d.slice(0,7)],['Anual',d.slice(0,4)]]){
-        const m=P.metrics(s,period);
+        const m=P.metrics(s,period), socio=B.memberSavings(catalog,period);
         h+=card('Ahorro '+label, row('Descuentos directos',M(m.discounts))+row('Reintegros acreditados',M(m.credited))
-            +row('Pendientes',M(m.pending))+row('Cargos registrados',M(m.fees))+row('Beneficio neto',M(m.net))
+            +row('Pendientes',M(m.pending))+row('Cargos registrados',M(m.fees))+row('Beneficio neto bancario',M(m.net))+row('Descuentos de socio obtenidos',M(socio.discounts))+row('Cuotas sociales pagadas',M(socio.fees))+row('Ahorro neto de membresías',M(socio.net))+row('Ahorro neto total',M(m.net+socio.net))
             +[['byBank','Por banco'],['byCard','Por tarjeta'],['byCategory','Por categoría']].map(([k,title])=>
                 `<details><summary>${title}</summary>${Object.entries(m[k]).map(([n,v])=>
                     row(instruments().find(c=>c.id===n)?.name||n,M(v.net))).join('')}</details>`).join(''));
@@ -316,15 +335,15 @@ function details(id){
         const cap=quote.remaining!=null&&status==='confirmed'&&p.capScope?M(quote.remaining):'Tope por confirmar';
         return row(card.name,cap,status==='confirmed'?'Compatibilidad documental':'Elegibilidad por verificar');
     }).join('');
-    open(p.merchant,row(p.bank,rateLabel(p),typeLabels[p.type]+' · '+promotionStatus(p,day()))
+    open(p.merchant,row(providerName(p),rateLabel(p),typeLabels[p.type]+' · '+promotionStatus(p,day()))
         +row('Categoría',categoryLabel(classification.category),classification.subcategory)
         +text('Categoría original',p.category)+row('Vigencia',dateLabel(p),(p.days||[]).map(d=>daysShort[d]).join(' · '))
         +text('Comercios',p.merchants)+text('Sucursales',p.branches)
         +Object.entries(p.branchDirectory||{}).map(([merchant,branches])=>text(esc(merchant),branches)).join('')
         +text('Descripción',p.description)+text('Condiciones',p.conditions)+text('Exclusiones',p.exclusions)
-        +text('Financiación',p.financingConditions)+text('Acumulación',p.stackingConditions)
+        +row('Acumulación',B.stackingLabel(p))+text('Financiación',p.financingConditions)+text('Acumulación',p.stackingConditions)
         +text('Modalidades',p.modalities?.map(x=>modes[x]||x))+text('Procesadoras',p.processors)+text('Billeteras',p.wallets)
-        +text('Tarjetas requeridas',p.eligibleCards)+text('Marcas requeridas',p.eligibleBrands)+text('Niveles requeridos',p.eligibleLevels)
+        +text('Categorías de socio',p.memberCategories)+text('Tarjetas requeridas',p.eligibleCards)+text('Marcas requeridas',p.eligibleBrands)+text('Niveles requeridos',p.eligibleLevels)
         +text('Producto o servicio',p.productKind||p.product)+text('Horario',typeof p.hours==='object'&&p.hours?.start?`${p.hours.start} – ${p.hours.end}`:p.hours)
         +text('Válida en fechas',p.eligibleDates?.map(D))+text('Fechas excluidas',p.excludedDates?.map(D))
         +text('Compra mínima',p.minimumPurchase!=null?M(p.minimumPurchase):'')
@@ -334,7 +353,7 @@ function details(id){
         +text('Fuente',typeof p.source==='string'?p.source:[p.source?.name,p.source?.url,p.source?.page].filter(Boolean).join(' · '))
         +text('Página',p.sourcePage)+known
         +`<div class="actions promo-actions">${btn('Comparar compra','promo-compare',p.id)}
-            ${btn('Corregir clasificación','promo-classify',p.id)}${btn('Editar','promo-edit',p.id)}
+            ${btn('Corregir clasificación','promo-classify',p.id)}${B.memberOffer(p)?btn('Registrar descuento obtenido','promo-member-discount',p.id)+btn('Editar beneficio','promo-member-offer',p.id):btn('Editar','promo-edit',p.id)}
             ${p.status==='archived'?'':btn('Archivar','promo-onearchive',p.id)}</div>`,async()=>true,'Cerrar');
 }
 
@@ -360,7 +379,7 @@ function advancedFilters(){
         +select('type','Beneficio',[['','Todos'],...Object.entries(typeLabels)],filters.type)
         +select('verification','Verificación',[['','Todas'],['verified','Verificadas'],['pending','Pendientes']],filters.verification)
         +select('validity','Vigencia',[['','Todas'],['active','Vigentes'],['future','Futuras'],['expired','Vencidas'],['archived','Archivadas']],filters.validity),
-        async f=>{filters={...filters,...f};refresh();return true;},'Buscar');
+        async f=>{if(f.range!==filters.range)filters.onDate='';filters={...filters,...f};refresh();return true;},'Buscar');
 }
 
 function compare(id){
@@ -369,7 +388,7 @@ function compare(id){
     const s=state(),d=day();
     const accounts=s.accounts.filter(a=>!a.archived);
     const budgets=E.overview(s,d).budgets;
-    open('Comparar tarjetas',fld('amount','Importe original','number',before.amount||'','required min="1" step="1"')
+    open('Comparar tarjetas y membresías',fld('amount','Importe original','number',before.amount||'','required min="1" step="1"')
         +fld('date','Fecha de compra','date',before.date||d,`required min="${esc(d)}"`)
         +fld('merchant','Comercio exacto, si corresponde','text',p&&!p.merchants?.length?p.merchant:before.merchant||'')
         +fld('branch','Sucursal','text',before.branch||filters.branch)+fld('time','Hora prevista','time',before.time||'')
@@ -388,14 +407,17 @@ function compare(id){
         return true;
     },'Comparar');
 }
-async function action(a,id){let s=state(),d=day();if(a==='promo-import'){document.getElementById('promo-import-file').click();return}if(a==='promo-export'){const {categoryOverrides,...publicCatalog}=P.exportCatalog(catalog);download(JSON.stringify(publicCatalog,null,2),'promociones_v1.json','application/json');return}if(a==='promo-private-export'){download(JSON.stringify({schemaVersion:P.PRIVATE_CATALOG_SCHEMA,catalog},null,2),'respaldo-privado-promociones.json','application/json');return}if(a==='promo-history'){open('Historial de actualizaciones',catalog.history.map(x=>row(x.date,`${x.added} nuevas / ${x.modified} modificadas`,x.banks.join(', '))).join('')||'<p>Sin actualizaciones.</p>',async()=>true,'Cerrar');return}if(a==='promo-filter'){advancedFilters();return}
+async function action(a,id){let s=state(),d=day();if(a==='promo-import'){document.getElementById('promo-import-file').click();return}if(a==='promo-export'){const publicCatalog=P.exportCatalog(catalog);download(JSON.stringify(publicCatalog,null,2),'promociones_v1.json','application/json');return}if(a==='promo-private-export'){download(JSON.stringify({schemaVersion:P.PRIVATE_CATALOG_SCHEMA,catalog},null,2),'respaldo-privado-promociones.json','application/json');return}if(a==='promo-history'){open('Historial de actualizaciones',catalog.history.map(x=>row(x.date,`${x.added} nuevas / ${x.modified} modificadas`,x.banks.join(', '))).join('')||'<p>Sin actualizaciones.</p>',async()=>true,'Cerrar');return}if(a==='promo-filter'){advancedFilters();return}
+if(a==='promo-member-edit'){members.edit(id);return}
+if(a==='promo-member-offer'){members.offer(id);return}
+if(a==='promo-member-discount'||a==='promo-member-fee'){members.record(id,a==='promo-member-fee'?'fee':'discount');return}
 if(a==='promo-clear'){filters={...emptyFilters};refresh();return}
-if(a==='promo-range'){filters.range=id;refresh();return}
+if(a==='promo-range'){filters.range=id;filters.onDate='';refresh();return}
 if(a==='promo-category'){filters.category=id==='all'?'':id;filters.subcategory='';refresh();return}
 if(a==='promo-detail'){details(id);return}
 if(a==='promo-classify'){editClassification(id);return}
 if(a==='promo-compare'){compare(id);return}
-if(a==='promo-archive'||a==='promo-onearchive'){if(!confirm('¿Archivar sin borrar historial de usos?'))return;let x=structuredClone(catalog);let n=0;for(let p of x.promotions)if(a==='promo-onearchive'?p.id===id:p.endDate&&p.endDate<d&&p.status!=='archived'){p.status='archived';n++}x.history.push({date:d,banks:[],added:0,modified:n,archived:n});await set(x);if(a==='promo-onearchive')document.getElementById('modal')?.close();return}if(a==='promo-debit'){ctx.editDebit();return}if(a==='promo-edit'){let p=find(id)||{id:E.uid(),bank:'',merchant:'',type:'rebate',percent:null,category:null,startDate:null,endDate:null,eligibleCards:null,eligibleBrands:null,eligibleLevels:null,branches:null,days:null,hours:null,paymentMethod:null,wallets:null,minimumPurchase:null,perPurchaseCap:null,dailyCap:null,monthlyCap:null,totalCap:null,capScope:null,capGroupId:null,accumulationPeriodId:null,creditDays:null,expectedCreditDate:null,source:null,sourcePage:null,verification:'pending',status:'active'};open('Promoción manual',`<p>Ingresá los campos documentados. Los desconocidos quedan en null. Podés editar todos los campos en el JSON del registro.</p>`+fld('bank','Banco','text',p.bank,'required')+fld('merchant','Comercio','text',p.merchant,'required')+fld('percent','Porcentaje','number',p.percent,'min="0" max="100" step="0.01"')+select('type','Tipo',[['rebate','Reintegro'],['discount','Descuento'],['combined','Combinado']])+fld('start','Inicio','date',p.startDate)+fld('end','Fin','date',p.endDate)+`<label for="f-data">Condiciones completas (JSON editable)</label><textarea id="f-data" name="data" rows="14">${esc(JSON.stringify(p,null,2))}</textarea>`,async f=>{let z={...JSON.parse(f.data),id:p.id,bank:f.bank,merchant:f.merchant,percent:f.percent===''?null:Number(f.percent),type:f.type,startDate:f.start||null,endDate:f.end||null,updatedAt:d};await set(P.merge(catalog,{schemaVersion:P.SCHEMA,banks:[z.bank],sources:[],promotions:[z]},d));return true});document.getElementById('f-type').value=p.type;return}if(a==='promo-claim'){let t=s.transactions.find(t=>t.id===id);open('Estado del reintegro',select('status','Estado',[['estimated','Estimado'],['pending','Pendiente'],['review','En revisión'],['not_applied','No aplicado'],['expired','Vencido sin acreditar']])+fld('date','Fecha prevista','date',t.expectedCreditDate||''),async f=>{let x=structuredClone(s),z=x.transactions.find(t=>t.id===id);z.promotionClaimStatus=f.status;z.expectedCreditDate=f.date||null;await ctx.commit(x);return true});return}if(a==='promo-refund'){let t=s.transactions.find(t=>t.id===id);open('Acreditar reintegro',fld('amount','Importe acreditado','number','','required min="1" step="1"')+fld('date','Fecha efectiva','date',d,'required')+select('destination','Destino',t.cardId?[['bank','Cuenta bancaria'],['card','Tarjeta']]:[['bank','Cuenta bancaria']])+select('account','Cuenta',s.accounts.map(x=>[x.id,x.name])),async f=>{if(f.date>d)throw Error('Fecha futura');let x=structuredClone(s);E.addMovement(x,{type:'income',amount:Number(f.amount),date:f.date,accountId:f.account,purchaseId:t.id,cardId:t.cardId,cardAction:t.cardId?'refund':undefined,promoAction:'refund',refundDestination:f.destination,description:'Reintegro acreditado · '+t.description});await ctx.commit(x);return true});return}}
+if(a==='promo-archive'||a==='promo-onearchive'){if(!confirm('¿Archivar sin borrar historial de usos?'))return;let x=structuredClone(catalog);let n=0;for(let p of x.promotions)if(a==='promo-onearchive'?p.id===id:p.endDate&&p.endDate<d&&p.status!=='archived'){p.status='archived';n++}x.history.push({date:d,banks:[],added:0,modified:n,archived:n});await set(x);if(a==='promo-onearchive')document.getElementById('modal')?.close();return}if(a==='promo-debit'){ctx.editDebit();return}if(a==='promo-edit'){let p=find(id)||{id:E.uid(),bank:'',merchant:'',type:'rebate',percent:null,category:null,startDate:null,endDate:null,eligibleCards:null,eligibleBrands:null,eligibleLevels:null,branches:null,days:null,hours:null,paymentMethod:null,wallets:null,minimumPurchase:null,perPurchaseCap:null,dailyCap:null,monthlyCap:null,totalCap:null,capScope:null,capGroupId:null,accumulationPeriodId:null,creditDays:null,expectedCreditDate:null,source:null,sourcePage:null,verification:'pending',status:'active'};open('Promoción manual',`<p>Ingresá los campos documentados. Los desconocidos quedan en null. Podés editar todos los campos en el JSON del registro.</p>`+fld('bank','Banco','text',p.bank,'required')+fld('merchant','Comercio','text',p.merchant,'required')+fld('percent','Porcentaje','number',p.percent,'min="0" max="100" step="0.01"')+select('type','Tipo',[['rebate','Reintegro'],['discount','Descuento'],['combined','Combinado']])+select('stacking','Acumulación',Object.entries(B.stackingLabels),p.stacking||'unknown')+fld('start','Inicio','date',p.startDate)+fld('end','Fin','date',p.endDate)+`<label for="f-data">Condiciones completas (JSON editable)</label><textarea id="f-data" name="data" rows="14">${esc(JSON.stringify(p,null,2))}</textarea>`,async f=>{let z={...JSON.parse(f.data),id:p.id,bank:f.bank,merchant:f.merchant,percent:f.percent===''?null:Number(f.percent),type:f.type,stacking:f.stacking,startDate:f.start||null,endDate:f.end||null,updatedAt:d};await set(P.merge(catalog,{schemaVersion:P.SCHEMA,banks:[z.bank],sources:[],promotions:[z]},d));return true});document.getElementById('f-type').value=p.type;return}if(a==='promo-claim'){let t=s.transactions.find(t=>t.id===id);open('Estado del reintegro',select('status','Estado',[['estimated','Estimado'],['pending','Pendiente'],['review','En revisión'],['not_applied','No aplicado'],['expired','Vencido sin acreditar']])+fld('date','Fecha prevista','date',t.expectedCreditDate||''),async f=>{let x=structuredClone(s),z=x.transactions.find(t=>t.id===id);z.promotionClaimStatus=f.status;z.expectedCreditDate=f.date||null;await ctx.commit(x);return true});return}if(a==='promo-refund'){let t=s.transactions.find(t=>t.id===id);open('Acreditar reintegro',fld('amount','Importe acreditado','number','','required min="1" step="1"')+fld('date','Fecha efectiva','date',d,'required')+select('destination','Destino',t.cardId?[['bank','Cuenta bancaria'],['card','Tarjeta']]:[['bank','Cuenta bancaria']])+select('account','Cuenta',s.accounts.map(x=>[x.id,x.name])),async f=>{if(f.date>d)throw Error('Fecha futura');let x=structuredClone(s);E.addMovement(x,{type:'income',amount:Number(f.amount),date:f.date,accountId:f.account,purchaseId:t.id,cardId:t.cardId,cardAction:t.cardId?'refund':undefined,promoAction:'refund',refundDestination:f.destination,description:'Reintegro acreditado · '+t.description});await ctx.commit(x);return true});return}}
 async function importFile(file) {
     const raw = JSON.parse(await file.text());
     if (raw?.schemaVersion === P.PRIVATE_CATALOG_SCHEMA) {
@@ -412,10 +434,12 @@ async function importFile(file) {
         archived:'Archivadas',duplicates:'Posibles duplicados',unverified:'Por verificar'};
     open('Vista previa de importación',Object.entries(preview).map(([key,items]) =>
         row(labels[key],String(items.length),items.slice(0,8).map(item=>item.merchant).join(', '))).join('')
+        +(raw.providers?.length?row('Proveedores incluidos',raw.providers.length,raw.providers.map(v=>v.name).join(' · ')):'')
         +'<p>Se conservan el libro financiero y los bancos ausentes del archivo.</p>',
         async () => {
-            if (preview.new.length || preview.modified.length) await set(P.merge(catalog,raw,day()));
+            const next=P.merge(catalog,raw,day());
+            if(JSON.stringify(next)!==JSON.stringify(catalog))await set(next);
             return true;
         }, 'Importar catálogo');
 }
-function paymentFields(values={}){return select('modality','Modalidad',[['','Sin confirmar'],['physical','Tarjeta física'],['qr','QR'],['google_pay','Google Pay'],['apple_pay','Apple Pay'],['merchant_app','App del comercio'],['online','Online']],values.modality)+select('processor','Procesadora',[['','Sin confirmar'],['bancard_infonet','Bancard / Infonet'],['dinelco','Dinelco'],['other','Otra']],values.processor)+select('productKind','Producto / servicio',[['','Sin confirmar'],['medication','Medicamento'],['selected_product','Producto seleccionado'],['consultation','Consulta'],['diagnostic','Diagnóstico elegible']],values.productKind)+fld('actualCharge','Cargo real confirmado (beneficio hasta X%)','number',values.actualCharge??'','min="0"')+fld('rebateBaseConfirmed','Base de reintegro confirmada, si corresponde','number',values.rebateBaseConfirmed??'','min="0"')+fld('eligiblePurchaseAmount','Base del tope de compras confirmada','number',values.eligiblePurchaseAmount??'','min="0"')+select('conditionsConfirmed','¿Verificaste condiciones y exclusiones?',[['no','No / pendiente'],['yes','Sí']],values.conditionsConfirmed?'yes':'no')} function paymentContext(f){let num=k=>f[k]===''||f[k]==null?undefined:Number(f[k]);return {modality:f.modality,processor:f.processor,productKind:f.productKind,actualCharge:num('actualCharge'),rebateBaseConfirmed:num('rebateBaseConfirmed'),eligiblePurchaseAmount:num('eligiblePurchaseAmount'),conditionsConfirmed:f.conditionsConfirmed==='yes'}} return {paymentFields,paymentContext,init,view,action,importFile,opts,find,instruments,debitOptions,instFor,list,saveDebit,canUseDebit,revisionGuard,moveDebitProfile,addDemoDebitProfiles};}
+function paymentFields(values={}){return select('modality','Modalidad',[['','Sin confirmar'],['physical','Tarjeta física'],['qr','QR'],['google_pay','Google Pay'],['apple_pay','Apple Pay'],['merchant_app','App del comercio'],['online','Online']],values.modality)+select('processor','Procesadora',[['','Sin confirmar'],['bancard_infonet','Bancard / Infonet'],['dinelco','Dinelco'],['other','Otra']],values.processor)+select('productKind','Producto / servicio',[['','Sin confirmar'],['medication','Medicamento'],['selected_product','Producto seleccionado'],['consultation','Consulta'],['diagnostic','Diagnóstico elegible']],values.productKind)+fld('actualCharge','Cargo real confirmado (beneficio hasta X%)','number',values.actualCharge??'','min="0"')+fld('rebateBaseConfirmed','Base de reintegro confirmada, si corresponde','number',values.rebateBaseConfirmed??'','min="0"')+fld('eligiblePurchaseAmount','Base del tope de compras confirmada','number',values.eligiblePurchaseAmount??'','min="0"')+select('conditionsConfirmed','¿Verificaste condiciones y exclusiones?',[['no','No / pendiente'],['yes','Sí']],values.conditionsConfirmed?'yes':'no')} function paymentContext(f){let num=k=>f[k]===''||f[k]==null?undefined:Number(f[k]);return {modality:f.modality,processor:f.processor,productKind:f.productKind,actualCharge:num('actualCharge'),rebateBaseConfirmed:num('rebateBaseConfirmed'),eligiblePurchaseAmount:num('eligiblePurchaseAmount'),conditionsConfirmed:f.conditionsConfirmed==='yes'}} return {memberCalendar:members.calendar,paymentFields,paymentContext,init,view,action,importFile,opts,find,instruments,debitOptions,instFor,list,saveDebit,canUseDebit,revisionGuard,moveDebitProfile,addDemoDebitProfiles};}

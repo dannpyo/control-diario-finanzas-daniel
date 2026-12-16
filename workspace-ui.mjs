@@ -223,17 +223,21 @@ export function createWorkspaceUI(ctx) {
             }).join(''));
     }
 
+    function calendarEntries(first,last){
+        return [...F.scheduleEntries(state(),first,last),...ctx.memberCalendar(first,last)].sort((a,b)=>a.date.localeCompare(b.date));
+    }
+    const eventRow=item=>item.benefitId?row(item.label,item.detail,item.type)+btn('Ver beneficio','promo-detail',item.benefitId):row(item.label,M(item.amount),item.type);
     function calendarView(projections) {
         const d = day();
         calendarMonth ||= d.slice(0,7);
         const first = E.monthDate(calendarMonth,1), last = E.monthDate(calendarMonth,31);
-        const items = F.scheduleEntries(state(),first,last);
+        const items = calendarEntries(first,last);
         const groups = new Map();
         for (const item of items) {
             if (!groups.has(item.date)) groups.set(item.date,[]);
             groups.get(item.date).push(item);
         }
-        const entry = ([date,entries]) => card(D(date),entries.map(item=>row(item.label,M(item.amount),item.type)).join(''));
+        const entry = ([date,entries]) => card(D(date),entries.map(eventRow).join(''));
         const padding = (new Date(first+'T12:00:00Z').getUTCDay()+6)%7;
         const weekdays = ['L','M','X','J','V','S','D'];
         const grid = '<div class="month-grid">'+weekdays.map(w=>`<span class="weekday">${w}</span>`).join('')
@@ -394,7 +398,7 @@ export function createWorkspaceUI(ctx) {
             calendarMonth=new Date(Date.UTC(year,month-1+Number(id),1)).toISOString().slice(0,7); render();
         }
         if (a==='calendar-mode') {calendarMode=id;render();}
-        if (a==='calendar-day') open(D(id),F.scheduleEntries(s,id,id).map(item=>row(item.label,M(item.amount),item.type)).join(''),async()=>true,'Cerrar');
+        if (a==='calendar-day') open(D(id),calendarEntries(id,id).map(eventRow).join(''),async()=>true,'Cerrar');
         if (a==='appearance') visualSettings();
         if (a==='pending') go('Datos pendientes');
         if (a==='task-edit') editTask(id);
