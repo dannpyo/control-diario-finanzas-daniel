@@ -232,7 +232,7 @@ if(tab==='Calendario'){
         +'<div class="actions">'+[['conservative','Conservador'],['base','Habitual'],['optimistic','Optimista'],['custom','Personalizado']]
             .map(([id,label])=>btn(label,'projection-scenario',id,id===projectionScenario?'primary':'')).join('')+'</div>'
         +'<p>Saldo inicial + ingresos − egresos = saldo bancario final. El disponible libre incorpora presupuestos, reservas y fondos comprometidos. Los horizontes de 6 y 12 meses cierran al final de un mes calendario.</p>'
-        +'<p>'+esc({conservative:'Guardias al escenario conservador y aumentos confirmados.',base:'Guardias al escenario habitual y aumentos confirmados.',optimistic:'Usa la estimación optimista de guardias y admite aumentos todavía esperados.',custom:'Usa la estimación personalizada de guardias y la política de aumentos configurada.'}[projectionScenario])+'</p>'
+        +'<p>'+esc({conservative:'Guardias al escenario conservador y aumentos confirmados.',base:'Guardias al escenario habitual y aumentos confirmados.',optimistic:'Usa la estimación optimista de guardias, o la habitual si no se configuró. Admite aumentos todavía esperados.',custom:'Usa la estimación personalizada de guardias y la política de aumentos configurada.'}[projectionScenario])+'</p>'
         +(reviews.length?'<h3>Proyección pendiente de conciliación</h3>'+reviews.map(x=>row(x.name,x.reason)).join(''):'')
         +row('Menor disponible previsto',M(result.minimum.cash),result.minimum.date)
         +row('Primer día con déficit',result.firstDeficit?.date||'Sin déficit','Déficit máximo '+M(result.maxDeficit))

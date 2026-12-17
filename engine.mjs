@@ -199,7 +199,7 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
             const invoice=v.monthlyInvoices?.[month];
             const extra=typeof invoice==='number'?{invoicedAmount:invoice}:invoice?{...invoice,invoicedAmount:invoice.invoicedAmount??invoice.invoiced??invoice.amount}:{};
             occurrences.push({id:'guards:'+month,sourceId:v.id||'guards',payoutId:0,payoutIndex:0,occurrenceMonth:month,
-                name:v.name||'Guardias',amount:scenario==='conservative'?v.floorEstimate??0:scenario==='custom'?v.customEstimate??usual??0:usual??0,
+                name:v.name||'Guardias',amount:{conservative:v.floorEstimate??0,custom:v.customEstimate,optimistic:v.optimisticEstimate}[scenario]??usual??0,
                 date:monthDate(month,31),accountId:defaults[v.id||'guards']??v.accountId,confidence:'estimate',
                 ...extra,date:extra.date||lastBusinessDay(month,s.planning?.holidays||[])});
         }

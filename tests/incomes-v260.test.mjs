@@ -30,12 +30,13 @@ test('anticipo y saldo conservan identidad por desembolso, con cobro parcial y a
 
 test('factura guardias una vez y permite comparar escenarios en meses sin factura',()=>{
     const s=book();
-    s.incomes.variableRecurring={target:72000,floorEstimate:42000,customEstimate:81000,monthlyInvoices:{'2026-01':90000}};
+    s.incomes.variableRecurring={target:72000,floorEstimate:42000,customEstimate:81000,optimisticEstimate:105000,monthlyInvoices:{'2026-01':90000}};
     s.incomes.scheduled=[{id:'guards-legacy',name:'Guardias',sourceId:'guards',date:'2026-01-28',amount:72000}];
     const guards=(scenario)=>E.incomes(s,date,'2026-02-28',{scenario}).filter(i=>i.sourceId==='guards').map(i=>i.amount);
     assert.deepEqual(guards('base'),[90000,72000]);
     assert.deepEqual(guards('conservative'),[90000,42000]);
     assert.deepEqual(guards('custom'),[90000,81000]);
+    assert.deepEqual(guards('optimistic'),[90000,105000]);
 });
 
 test('similitud pide revisión y los ingresos independientes iguales siguen separados',()=>{

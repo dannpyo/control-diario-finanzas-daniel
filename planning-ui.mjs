@@ -212,7 +212,8 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
             const v=s.incomes.variableRecurring||{};
             open('Guardias y feriados',amount('shifts','Turnos normales',v.shifts)+amount('weekends','Turnos de fin de semana',v.weekends)
                 +amount('hours','Horas por turno',v.hours)+amount('normal','Tarifa horaria normal',v.normalRate)+amount('weekend','Tarifa horaria de fin de semana',v.weekendRate)
-                +amount('floor','Escenario conservador',v.floorEstimate)+amount('usual','Escenario habitual (opcional)',v.targetEstimate??v.target)+amount('custom','Escenario personalizado',v.customEstimate)+select('account','Destino habitual',[['','Sin asignar'],...accounts()],v.accountId)
+                +amount('floor','Escenario conservador',v.floorEstimate)+amount('usual','Escenario habitual (opcional)',v.targetEstimate??v.target)+amount('high','Escenario optimista (opcional)',v.optimisticEstimate)
+                +amount('custom','Escenario personalizado',v.customEstimate)+select('account','Destino habitual',[['','Sin asignar'],...accounts()],v.accountId)
                 +select('raiseScenario','Escenario personalizado',[['no','Solo aumentos confirmados'],['yes','Incluir aumentos esperados']],s.planning?.incomeScenario?.includePlannedRaises?'yes':'no')
                 +fld('holidays','Feriados (AAAA-MM-DD separados por coma)','text',(s.planning?.holidays||[]).join(', ')),f=>update(n=>{
                     (n.planning.incomeScenario??={}).includePlannedRaises=f.raiseScenario==='yes';
@@ -220,7 +221,7 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                     const target=(Number(f.shifts)*Number(f.normal)+Number(f.weekends)*Number(f.weekend))*Number(f.hours);
                     if(!Number.isSafeInteger(target))throw Error('Estimación de turnos inválida');
                     n.incomes.variableRecurring={...v,shifts:+f.shifts,weekends:+f.weekends,hours:+f.hours,normalRate:+f.normal,weekendRate:+f.weekend,
-                        targetEstimate:f.usual===''?target:+f.usual,customEstimate:opt(f.custom),floorEstimate:+f.floor,accountId:f.account||null};
+                        targetEstimate:f.usual===''?target:+f.usual,customEstimate:opt(f.custom),optimisticEstimate:opt(f.high),floorEstimate:+f.floor,accountId:f.account||null};
                 }));
         }
         if(a==='plan-saving'){
