@@ -47,11 +47,11 @@ def run(browser, url, site, output):
     for name in asset_list():
         shutil.copy(ROOT/name,site/name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':18'))&&!keys.some(k=>k.endsWith(':16')))")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':19'))&&!keys.some(k=>k.endsWith(':16')))")
     ctx.set_offline(True)
     page.reload()
     balance(page,4220000)
-    expect(page.locator(".daily-metric").first).to_contain_text("Por revisar")
+    expect(page.locator(".daily-metric").first).to_contain_text("Planificación pendiente de revisión")
     assert finance_export(page)["transactions"]==before["transactions"]
     assert private_export(page)==promotions
     click(page,"tab","Inicio")

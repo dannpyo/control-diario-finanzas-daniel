@@ -58,9 +58,13 @@ export function createWorkspaceUI(ctx) {
 
     function transactionRow(t, id) {
         const income = t.type === 'income' || t.type === 'transfer' && t.toAccountId === id;
+        const route=t.type==='transfer'?[t.accountId,t.toAccountId].map(id=>{
+            const account=state().accounts.find(a=>a.id===id);
+            return account?F.accountLabel(account):'Cuenta por verificar';
+        }).join(' ⇄ '):'';
         const detail = [D(t.date), t.historical?'Histórico':t.voided?'Anulado':t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed'?'Ruta por verificar':t.adjustment?'Conciliación':
-            t.type==='transfer'?'Transferencia':t.cardAction==='payment'?'Pago de tarjeta':t.category].filter(Boolean).join(' · ');
-        return row(t.description || t.name || 'Movimiento',(income?'+':'−')+M(t.amount),detail)+(F.editable(t)?'<div class="actions tx-row-actions">'+btn('Editar movimiento','tx-edit',t.id)
+            t.type==='transfer'?'Transferencia':t.cardAction==='payment'?'Pago de tarjeta':t.category,route].filter(Boolean).join(' · ');
+        return row(t.description || t.name || 'Movimiento',(t.type==='transfer'&&!id?'⇄ ':income?'+':'−')+M(t.amount),detail)+(F.editable(t)?'<div class="actions tx-row-actions">'+btn('Editar movimiento','tx-edit',t.id)
             +(t.edits?.length&&!t.edits.at(-1).undoOf?btn('Deshacer corrección','tx-revert',t.id):'')+'</div>':'')+(t.type==='transfer'&&!t.voided&&(t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed')?btn('Verificar ruta','plan-route',t.id):'');
     }
 

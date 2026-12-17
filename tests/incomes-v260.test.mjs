@@ -78,3 +78,13 @@ test('aumentos no confirmados solo en optimista y en su desembolso',()=>{
     assert.deepEqual(E.incomes(s,date,end).map(i=>i.amount),[100000,211000]);
     assert.deepEqual(E.incomes(s,date,end,{scenario:'optimistic'}).map(i=>i.amount),[100000,230000]);
 });
+
+test('la anulación de un duplicado conserva la ocurrencia recurrente y sus referencias',()=>{
+    const s=book();
+    s.incomes.scheduled=[{id:'migration-duplicate',sourceId:'salary',payoutId:'advance',date:'2026-01-05',
+        amount:100000,status:'cancelled',cancelledDuplicate:true}];
+    const occurrence=E.incomes(s,date,end,options).find(i=>i.payoutId==='advance');
+    assert.equal(occurrence.remaining,100000);
+    assert.ok(occurrence.aliases.includes('migration-duplicate'));
+    assert.equal(s.transactions.length,0);
+});

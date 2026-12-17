@@ -41,7 +41,7 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
         const m=g.paymentPlan?.find(m=>m.id===milestoneId), d=day();
         const prior=state().transactions.findLast(t=>t.goalPurchaseId&&!t.voided&&t.goalId===goalId
             &&(t.milestoneId||null)===milestoneId&&t.financing)?.financing;
-        let shown=null;
+        let shown=null,record=false;
         const estimate=node=>{
             const summary=document.getElementById('goal-finance-preview');
             summary.innerHTML=node;
@@ -64,16 +64,22 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
             +date('date','Fecha de compra',d)+date('firstDue','Primer vencimiento',null)
             +amount('monthly','Cuota mensual pactada (opcional)')
             +select('limitBasis','Consumo inicial de la línea de crédito',[['total','Saldo total financiado'],['principal','Solo capital, según el banco']],prior?.limitBasis)
-            +'<div id="goal-finance-preview" aria-live="polite"></div>',async f=>{
+            +'<div id="goal-finance-preview" aria-live="polite"></div>'
+            +'<button id="goal-use-mixed" type="button" hidden>Cambiar a modalidad mixta</button>'
+            +'<button id="goal-record" type="button" hidden>Registrar compra realizada</button>',async f=>{
                 const number=key=>f[key]===''?null:Number(f[key]);
                 const base={goalId,milestoneId,accountId:f.account,cardId:f.card,date:f.date,mode:f.mode,cashPrice:+f.price,
                     total:number('total'),down:number('down'),downMethod:f.downMethod,principal:number('principal'),rate:f.interest==='rate'?number('rate'):null,
                     interestFree:f.interest==='none',fees:number('fees'),count:+f.count,firstDue:f.firstDue,monthly:number('monthly'),limitBasis:f.limitBasis};
-                if(f.interest==='rate'&&base.rate==null)throw Error('Indicá la tasa documentada');
+                const register=record;
+                record=false;
+                if(['single','installments'].includes(f.mode)&&base.down>0)
+                    document.getElementById('goal-use-mixed').hidden=false;
+                if(!['cash','transfer'].includes(f.mode)&&f.interest==='rate'&&base.rate==null)throw Error('Indicá la tasa documentada');
                 const quote=quoteGoalPurchase(state(),base);
                 if(f.financeCost!==''&&quote.card&&+f.financeCost!==quote.financeCost)throw Error('El costo financiero debe coincidir con la diferencia entre el total y el contado');
                 const signature=JSON.stringify(base);
-                if(shown===signature){
+                if(register&&shown===signature){
                     if(!confirm('¿Confirmás que la compra y la entrega indicada ya se realizaron?'))return false;
                     if(quote.warnings.length&&!confirm(quote.warnings.join('\n')+'\n¿Registrar la compra efectuada?'))return false;
                     await commit(buildGoalPurchase(state(),quote));return true;
@@ -85,12 +91,17 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                     ...[...new Set([3,6,9,12,base.count])].filter(n=>n>1&&n<=120).map(count=>({label:count+' cuotas',mode:base.mode==='mixed'?'mixed':'installments',count}))]:[])];
                 const comparisons=options.map(item=>{
                     try {
-                        const sharedTotal=quote.card&&item.mode!=='cash'?base.total??base.cashPrice:null;
+                        const sameTerms=item.mode===base.mode&&item.count===base.count;
+                        const sharedTotal=sameTerms?base.total:null;
                         const variant=quoteGoalPurchase(state(),{...base,mode:item.mode,count:item.count,total:sharedTotal,
-                            monthly:null,principal:null,fees:sharedTotal==null?null:base.fees,rate:null,interestFree:false});
+                            monthly:null,principal:null,down:item.mode==='mixed'?base.down:null,fees:sharedTotal==null?null:base.fees,rate:null,interestFree:false});
                         const result=simulateGoalPurchase(state(),variant,d);
                         return row(item.label,M(result.total),'Entrega '+M(result.down)+' · primera cuota '+M(result.schedule[0]?.amount||0)
-                            +' · menor saldo '+M(result.minimum.cash)+(result.warnings.length?' · revisar condiciones':''));
+                            +' · menor saldo '+M(result.minimum.cash)+' · mínimo en 90 días '+M(result.first90.cash)
+                            +(result.afterFirst?' · mínimo desde primera cuota '+M(result.afterFirst.cash):'')
+                            +(result.card?' · consumo de línea '+M(result.limitCharge)+' · crédito restante '+M(result.creditAfter):'')
+                            +' · costo financiero '+M(result.financeCost)+' · variación del disponible '+M(result.changeFree)
+                            +(result.warnings.length?' · revisar condiciones':''));
                     }catch(error){return row(item.label,error.message);}
                 }).join('');
                 estimate(card('Resultado de la simulación',row('Crédito antes',plan.creditBefore==null?'No aplica':M(plan.creditBefore))
@@ -99,21 +110,49 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                     +row('Costo financiero total',M(plan.financeCost))+row('Saldo bancario después de la entrega',M(plan.liquidity))
                     +row('Disponible tras asignaciones',M(plan.free),'Variación '+M(plan.changeFree))
                     +row('Menor saldo proyectado',M(plan.minimum.cash),plan.minimum.date)
+                    +row('Menor saldo en los primeros 90 días',M(plan.first90.cash),plan.first90.date)
+                    +(plan.afterFirst?row('Menor saldo desde el primer vencimiento',M(plan.afterFirst.cash),plan.afterFirst.date):'')
                     +row('Meses con déficit',deficit.join(' · ')||'Ninguno')
                     +'<p>La proyección conserva los compromisos de ahorro y de los demás objetivos. La variación del disponible refleja el margen que queda después de esas asignaciones.</p>'
                     +plan.warnings.map(w=>'<p class="bad">'+esc(w)+'</p>').join(''))
-                    +card('Comparar modalidades',comparisons+'<p>Las alternativas con tarjeta usan el total informado como hipótesis común. Verificá el precio de cada plazo con el comercio.</p>')
+                    +card('Comparar modalidades',comparisons+'<p>La modalidad ingresada usa los importes informados. Las demás alternativas se calculan al precio de contado como referencia matemática. Confirmá el costo de cada plazo con el comercio.</p>')
+                    +(plan.schedule.length?'<details open><summary>Cronograma de cuotas</summary>'
+                        +plan.schedule.map((part,index)=>row('Cuota '+(index+1),M(part.amount),part.due)).join('')+'</details>':'')
                     +'<details><summary>Flujo mensual proyectado</summary>'+plan.monthly.map(p=>row(p.month,M(p.closing),
                         'Ingresos '+M(p.income)+' · salidas '+M(p.outgoing)+' · mínimo '+M(p.minimum)+' · variación '+M(p.closing-p.baseline))).join('')+'</details>');
-                document.getElementById('submit').textContent=mayRecord?'Confirmar compra realizada':'Volver a simular';
+                document.getElementById('goal-record').hidden=!mayRecord;
                 shown=mayRecord?signature:null;
                 return false;
             },'Simular');
-        document.getElementById('fields').oninput=event=>{
+        const field=id=>document.getElementById('f-'+id);
+        const toggleFields=()=>{
+            const mode=field('mode').value,card=!['cash','transfer'].includes(mode);
+            for(const id of ['card','total','down','downMethod','principal','count','interest','rate','fees','financeCost','firstDue','monthly','limitBasis']){
+                const visible=card&&(!['down','downMethod'].includes(id)||mode==='mixed')
+                    &&(!['count','monthly'].includes(id)||mode!=='single')&&(id!=='rate'||field('interest').value==='rate');
+                field(id).hidden=!visible;
+                field(id).previousElementSibling.hidden=!visible;
+            }
+        };
+        document.getElementById('goal-record').onclick=()=>{
+            record=true;
+            document.getElementById('submit').click();
+            record=false;
+        };
+        document.getElementById('goal-use-mixed').onclick=()=>{
+            field('mode').value='mixed';
+            field('mode').dispatchEvent(new Event('input',{bubbles:true}));
+            field('down').focus();
+        };
+        document.getElementById('fields').oninput=()=>{
             if(!document.getElementById('goal-finance-preview'))return;
             shown=null;
-            document.getElementById('submit').textContent='Simular';
+            document.getElementById('goal-record').hidden=true;
+            document.getElementById('goal-use-mixed').hidden=true;
+            estimate('');
+            toggleFields();
         };
+        toggleFields();
     }
 
     function action(a,id){
@@ -155,12 +194,13 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
             if(!i)throw Error('Ocurrencia no disponible');
             open('Editar ocurrencia mensual',row('Cobrado según movimientos',M(i.collected))
                 +date('date','Fecha prevista',i.date)+amount('amount','Estimación de este mes',i.estimatedAmount,true)
-                +amount('invoice','Importe facturado',i.invoicedAmount)+select('status','Estado',[['expected','Estimado'],['invoiced','Facturado pendiente'],['cancelled','Cancelado']],i.status)
+                +amount('invoice','Importe facturado',i.invoicedAmount)+select('status','Estado',[['expected','Estimado'],['invoiced','Facturado'],['cancelled','Cancelado']],i.status)
                 +select('account','Destino este mes',[['','Predeterminado'],...accounts()],i.accountId)
                 +(i.sourceId?select('defaultAccount','Destino habitual de la fuente',[['','Sin cambio'],...accounts()]):'')
                 +fld('note','Nota','text',i.note||''),f=>update(n=>{
+                    if(f.status==='invoiced'&&f.invoice==='')throw Error('Indicá el importe facturado de este mes');
                     const old=n.incomes.scheduled.find(x=>x.id===id),entry={...old,id,sourceId:i.sourceId,canonicalIncomeId:i.canonicalId===id?undefined:i.canonicalId,occurrenceMonth:i.occurrenceMonth,
-                        payoutId:i.payoutId,name:i.name,amount:Number(f.amount),invoicedAmount:opt(f.invoice),date:f.date||null,status:f.status,note:f.note};
+                        payoutId:i.payoutId,name:i.name,amount:Number(f.amount),invoicedAmount:opt(f.invoice),date:f.date||null,status:f.status,note:f.note,cancelledDuplicate:false};
                     if(old)Object.assign(old,entry);else n.incomes.scheduled.push(entry);
                     if(f.account)entry.accountId=f.account;
                     if(old)old.accountId=f.account||undefined;
@@ -173,7 +213,9 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
             open('Guardias y feriados',amount('shifts','Turnos normales',v.shifts)+amount('weekends','Turnos de fin de semana',v.weekends)
                 +amount('hours','Horas por turno',v.hours)+amount('normal','Tarifa horaria normal',v.normalRate)+amount('weekend','Tarifa horaria de fin de semana',v.weekendRate)
                 +amount('floor','Escenario conservador',v.floorEstimate)+amount('usual','Escenario habitual (opcional)',v.targetEstimate??v.target)+amount('custom','Escenario personalizado',v.customEstimate)+select('account','Destino habitual',[['','Sin asignar'],...accounts()],v.accountId)
+                +select('raiseScenario','Escenario personalizado',[['no','Solo aumentos confirmados'],['yes','Incluir aumentos esperados']],s.planning?.incomeScenario?.includePlannedRaises?'yes':'no')
                 +fld('holidays','Feriados (AAAA-MM-DD separados por coma)','text',(s.planning?.holidays||[]).join(', ')),f=>update(n=>{
+                    (n.planning.incomeScenario??={}).includePlannedRaises=f.raiseScenario==='yes';
                     n.planning.holidays=f.holidays.split(',').map(x=>x.trim()).filter(Boolean);
                     const target=(Number(f.shifts)*Number(f.normal)+Number(f.weekends)*Number(f.weekend))*Number(f.hours);
                     if(!Number.isSafeInteger(target))throw Error('Estimación de turnos inválida');
@@ -195,8 +237,10 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
             const visits=Array.isArray(s.planning?.psychology)?s.planning.psychology:s.planning?.psychology?.visits||[];
             const old=visits.find(x=>x.id===id);
             open('Consulta puntual',select('kind','Modalidad',[['individual','Individual'],['couple','Pareja']],old?.visitType)+amount('amount','Precio',old?.amount,true)
-                +date('date','Fecha opcional',old?.date)+select('status','Estado',[['planned','Prevista'],['optional','Opcional'],['confirmed','Confirmada'],['cancelled','Cancelada']],old?.status)
-                +select('budget','Presupuesto asociado',[['','Ninguno'],...E.budgetView(s,d).map(b=>[b.id,b.name])],old?.budgetId),f=>update(n=>{
+                +date('date','Fecha opcional',old?.date)+select('status','Estado',[['planned','Prevista'],['optional','Tentativa'],['confirmed','Confirmada'],['realized','Realizada'],['cancelled','Cancelada']],old?.status)
+                +select('budget','Presupuesto asociado',[['','Ninguno'],...E.budgetView(s,d).map(b=>[b.id,b.name])],old?.budgetId)
+                +'<p>Si la consulta se realizó, confirmá su fecha. Su pago sigue pendiente hasta registrar el movimiento asociado.</p>',f=>update(n=>{
+                    if(f.status==='realized'&&(!f.date||f.date>d))throw Error('Indicá la fecha efectiva de la consulta');
                     const visit={...old,id:old?.id||E.uid(),visitType:f.kind,amount:+f.amount,date:f.date||null,status:f.status,budgetId:f.budget||null};
                     n.planning.psychology={...(Array.isArray(n.planning.psychology)?{}:n.planning.psychology),visits:[...visits.filter(x=>x.id!==id),visit]};
                 }));

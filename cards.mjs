@@ -3,7 +3,37 @@ const live=s=>s.transactions.filter(t=>!t.historical&&!t.voided);
 const int=n=>Number.isSafeInteger(n)&&n>=0;
 const next=m=>{let [y,k]=m.split('-').map(Number);return new Date(Date.UTC(y,k,1)).toISOString().slice(0,7)};
 const md=(m,d)=>{let [y,k]=m.split('-').map(Number);return m+'-'+String(Math.min(d,new Date(Date.UTC(y,k,0)).getUTCDate())).padStart(2,'0')};
-export function cycle(c,date){if(!c.closingDay||!c.dueDay)throw Error('Confirmá días de cierre y vencimiento primero');let m=date.slice(0,7);if(date>md(m,c.closingDay))m=next(m);let closing=md(m,c.closingDay),due=md(c.dueDay<=c.closingDay?next(m):m,c.dueDay);let st=(c.statements||[]).find(x=>x.cycle===m);return {cycle:m,closing,due:st?.dueDate||due,estimated:!st?.dueDate}}
+export function cycleForMonth(card,month){
+    const statement=card.statements?.find(s=>s.cycle===month);
+    const closing=card.closingDay?md(month,card.closingDay):null;
+    const usualDue=card.dueDay&&card.closingDay?md(card.dueDay<=card.closingDay?next(month):month,card.dueDay):null;
+    return {cycle:month,closing,due:statement?.dueDate||usualDue,estimated:!statement?.dueDate};
+}
+export function cycle(card,date){
+    let month=date.slice(0,7);
+    if(card.closingDay&&date>md(month,card.closingDay))month=next(month);
+    const result=cycleForMonth(card,month);
+    if(!result.closing||!result.due)throw Error('Confirmá días de cierre y vencimiento primero');
+    return result;
+}
+
+export function correctPurchaseCycle(book,id,month,date){
+    const purchase=live(book).find(t=>t.id===id&&t.cardAction==='purchase'&&!t.financing);
+    if(!purchase||!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Seleccioná una compra y un ciclo válidos');
+    if(purchase.cardCycle===month)return book;
+    const dependencies=purchaseDependencies(book,[purchase]);
+    if(dependencies.length)throw Error('Revisá los pagos o reintegros vinculados '+dependencies.map(d=>d.movement.id).join(', '));
+    const card=book.cards.find(c=>c.id===purchase.cardId),target=cycleForMonth(card,month);
+    const targetId='card-cycle:'+card.id+':'+month;
+    if(!target.closing||!target.due||target.closing<purchase.date||target.due<purchase.date
+        ||book.reserves.some(r=>!r.released&&r.targetId===targetId)
+        ||live(book).some(t=>t.obligationId===targetId&&t.cardAction==='payment'))
+        throw Error('Revisá el extracto, los pagos y las reservas del ciclo de destino');
+    const revised=structuredClone(book),t=revised.transactions.find(t=>t.id===id);
+    t.cycleHistory=[...(t.cycleHistory||[]),{cycle:t.cardCycle,due:t.cardDueDate,closing:t.cardClosingDate,changedOn:date}];
+    Object.assign(t,{cardCycle:month,cardDueDate:target.due,cardClosingDate:target.closing});
+    return revised;
+}
 export function cardLedger(s,c,trace){
     const buckets=[];
     let credit=0;
@@ -76,7 +106,7 @@ export function cardObligations(s){
             return {id:'card-cycle:'+c.id+':'+m,sourceId:c.id,cardId:c.id,name:c.name+' · consumos '+m,
                 amount:g.amount,remaining:g.amount,financedAmount:g.financedAmount,allocations:g.allocations,
                 dueDate:st?.dueDate||g.due,kind:'card_cycle',essential:true,status:'pending',
-                verificationStatus:st?'statement_reviewed':'estimated',closing:g.closing};
+                verificationStatus:st?.dueDate?'statement_reviewed':'estimated',closing:g.closing};
         });
     });
 }
