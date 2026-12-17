@@ -191,3 +191,9 @@ El disponible se limita por la liquidez después de proteger compromisos y reser
 Al actualizar un respaldo V2.5 o V2.5.1, el indicador pide revisión si los movimientos ya contemplados no se pueden reconstruir con certeza. El editor permite confirmarlos. La actualización conserva el libro financiero, las obligaciones, los saldos y el catálogo de promociones.
 
 `node --test tests/*.test.mjs` verifica el caso de aceptación y las regresiones. `python3 tests/browser_v252.py` comprueba una actualización desde V2.5.1, la revisión de la línea de base y la reimportación sin conexión con un libro ficticio.
+
+## V2.5.3 · Anulación de compras y administración de presupuestos
+
+La anulación de compras, incluidas las financiadas, usa las asignaciones del libro de tarjeta. Un pago del saldo anterior o de un ciclo distinto conserva su registro. Si un pago o reintegro se aplicó a la compra, la aplicación indica qué movimiento se debe resolver. Las asignaciones heredadas ambiguas requieren revisión.
+
+En **Presupuestos → Editar** podés archivar solo un mes o archivar la serie desde el mes actual. **Ver archivados** permite consultar sus gastos y reactivar el periodo o la serie. Se conservan los identificadores, los movimientos y las obligaciones. Los presupuestos archivados y sus reservas asociadas quedan fuera de la disponibilidad y las proyecciones. **Eliminar presupuesto** se ofrece únicamente cuando la partida carece de vínculos, incluidos los históricos.

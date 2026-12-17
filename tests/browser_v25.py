@@ -45,7 +45,7 @@ def run(browser,url,site,output):
     for name in asset_list():
         shutil.copy(ROOT/name,site/name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':17'))&&!keys.some(k=>k.endsWith(':12')))")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':18'))&&!keys.some(k=>k.endsWith(':12')))")
     ctx.set_offline(True)
     page.reload()
     balance(page,1084000)

@@ -1,4 +1,4 @@
-import {budgetTransaction,isDaily,dailyPlan,jointBudgetBalance} from './budget-policy.mjs';
+import {budgetTransaction,isDaily,dailyPlan,jointBudgetBalance,budgetArchived,archivedBudgetTarget} from './budget-policy.mjs';
 import * as C from './cards.mjs';
 export {cardLedger,cardMetrics,cycle,purchaseWarnings,promotionQuote,minimumStatus,statementRemaining,alerts as cardAlerts} from './cards.mjs';
 export const money=n=>new Intl.NumberFormat('es-PY',{maximumFractionDigits:0}).format(n)+' ₲';
@@ -229,7 +229,7 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
 export function budgetView(s,d){
     const month=d.slice(0,7), groups=new Map(), rows=[];
     for(const b of s.budgets){
-        if(b.archived||b.componentOf||b.overlapReview)continue;
+        if(b.componentOf||b.overlapReview)continue;
         const key=b.seriesId||b.id;
         if(!groups.has(key))groups.set(key,[]);
         groups.get(key).push(b);
@@ -237,7 +237,7 @@ export function budgetView(s,d){
     for(const [key,series] of groups){
         const b=series.filter(x=>x.period===month||x.period<month&&!x.oneOff&&!x.monthOverride)
             .sort((a,b)=>b.period.localeCompare(a.period))[0];
-        if(!b||b.startMonth>month||b.endMonth&&b.endMonth<month)continue;
+        if(!b||budgetArchived(s,b,month)||b.startMonth>month||b.endMonth&&b.endMonth<month)continue;
         const current=b.period===month;
         let amount=current&&(!b.protectUntil||d<=b.protectUntil)?b.amount:b.monthlyAmount??b.amount;
         const ideal=current?b.idealAmount??b.min??amount:b.monthlyAmount??b.idealAmount??amount;
@@ -249,7 +249,7 @@ export function budgetView(s,d){
             row.amount=row.idealAmount=baseline+b.remainingIdeal;
             row.maxAmount=baseline+(b.remainingMax??b.remainingIdeal);
         }
-        if(!current)delete row.componentCategories;
+        if(!current){delete row.componentCategories;delete row.archived;}
         rows.push(row);
     }
     const savings=s.planning?.savings;
@@ -370,7 +370,7 @@ export function overview(s,d=today(),{horizon}={}){
     const dailyBudgetReserve=provisions.filter(p=>p.daily||(!dailyPlan(s,d)&&budgets.some(b=>b.id===p.targetId&&isDaily(b)))).reduce((n,b)=>n+b.amount,0);
     const coverage=[...provisions,...essentials.flatMap(o=>o.allocations?.length?o.allocations:
         [{...o,targetId:o.id,amount:o.remaining}]),...goals.map(o=>({...o,amount:o.remaining})),...openingEarly.map(p=>({targetId:p.id,amount:p.amount}))];
-    const reserves=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:'));
+    const reserves=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:')&&!archivedBudgetTarget(s,r.targetId,d.slice(0,7)));
     const virtual=[...coverWithReserves(s,coverage,reserves).held.values()].reduce((n,v)=>n+v,0);
     const cards=C.cardMetrics(s),cardDebt=cards.newDebt;
     const immediate=cards.cards.reduce((n,c)=>n+c.newDebt-c.installmentDebt,0);
@@ -518,14 +518,25 @@ export function recommend(s, d) {
     });
 }
 export function reserve(s,targetId,amount,name){if(!int(amount)||!amount)throw Error('Reserva inválida');if(targetId.startsWith('card-cycle:'))throw Error('Estos consumos ya tienen reserva automática');const old=s.reserves.find(r=>r.targetId===targetId&&!r.released);if(old){old.amount=amount;old.paidAtCreation=appliedToReserve(s,targetId)}else s.reserves.push({id:uid(),targetId,amount,name,paidAtCreation:appliedToReserve(s,targetId)});return s}
-export function undo(s,id){let t=s.transactions.find(t=>t.id===id&&!t.historical);if(!t)throw Error('Movimiento no editable');if(t.settlementBatchId){for(const entry of s.transactions.filter(x=>x.settlementBatchId===t.settlementBatchId))entry.voided=true;return s}if(t.goalPurchaseId){
-    const group=s.transactions.filter(x=>x.goalPurchaseId===t.goalPurchaseId);
-    if(group.some(p=>p.cardId&&s.transactions.some(x=>!x.voided&&(x.purchaseId===p.id||x.cardAction==='payment'&&x.cardId===p.cardId&&x.date>=p.date))))
-        throw Error('Anulá primero los pagos o reintegros asociados a la compra');
+export function undo(s,id){
+    const t=s.transactions.find(t=>t.id===id&&!t.historical);
+    if(!t)throw Error('Movimiento no editable');
+    if(t.adjustment||t.reconciliationOnly||t.cardAction==='ledger_adjustment'||t.verificationStatus==='inferred_not_confirmed')
+        throw Error('Registrá una nueva conciliación para corregir este ajuste');
+    const batch=t.settlementBatchId?'settlementBatchId':t.goalPurchaseId?'goalPurchaseId':t.salaryBatchId?'salaryBatchId':null;
+    if(t.voided)return s;
+    const group=batch?s.transactions.filter(entry=>!entry.historical&&!entry.voided&&entry[batch]===t[batch]):[t];
+    const purchases=group.filter(p=>p.cardAction==='purchase'||p.promoAction==='purchase'||p.debitCardId&&p.type==='expense');
+    const linked=C.purchaseDependencies(s,purchases);
+    if(linked.length){
+        const describe=({movement:m})=>[m.description||'Movimiento',m.date,m.id].filter(Boolean).join(' · ');
+        const confirmed=linked.filter(x=>!x.review), review=linked.filter(x=>x.review);
+        throw Error([confirmed.length?'Anulá primero los pagos o reintegros vinculados: '+confirmed.map(describe).join(', '):'',
+            review.length?'Revisá la asignación de estos movimientos antes de anular la compra: '+review.map(describe).join(', '):''].filter(Boolean).join('. '));
+    }
     for(const entry of group)entry.voided=true;
     return s;
 }
-if(t.adjustment||t.reconciliationOnly||t.cardAction==='ledger_adjustment'||t.verificationStatus==='inferred_not_confirmed')throw Error('Registrá una nueva conciliación para corregir este ajuste');if(t.salaryBatchId){for(const entry of s.transactions.filter(x=>x.salaryBatchId===t.salaryBatchId))entry.voided=true;return s}if((t.promoAction==='purchase'||t.debitCardId&&t.type==='expense')&&s.transactions.some(x=>!x.voided&&!x.historical&&x.purchaseId===id))throw Error('Anulá primero el reintegro vinculado');if(t.cardAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&(x.purchaseId===id||x.cardAction==='payment'&&x.cardId===t.cardId)))throw Error('Anulá primero los pagos o reintegros vinculados');t.voided=true;return s}
 export function importState(current,incoming){validate(incoming);if(JSON.stringify(current)===JSON.stringify(incoming))return current;return structuredClone(incoming)}
 
 export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='base'}={}){
@@ -612,7 +623,7 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
             }
         }
     }
-    const reserves=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:'));
+    const reserves=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:')&&!archivedBudgetTarget(s,r.targetId,d.slice(0,7)));
     const coverage=[...reserves.map(r=>{
         const budget=view.budgets.find(b=>b.id===r.targetId);
         return {targetId:r.targetId,amount:covered.get(r.targetId)??(budget?budgetLeft(s,budget):0)};
