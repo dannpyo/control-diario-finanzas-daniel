@@ -62,7 +62,7 @@ export function migrate(book){
         if(t.type==='transfer'&&inferred.has(t.id)&&!t.verifiedReplacementOf)t.verificationStatus??='inferred_not_confirmed';
         if(t.cardAction==='purchase'&&t.reconciliationOnly){t.cardAction='ledger_adjustment';t.originalCardAction='purchase';}
     }
-    return E.validate(next);
+    return E.validate(E.syncDailyPlanConsumption(next));
 }
 export function installments(book,card,amount){
     const ledger=E.cardLedger(book,card);

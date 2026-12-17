@@ -52,6 +52,8 @@ def exercise(browser, url, output):
     click(page,"tab","Presupuestos")
     click(page,"daily-plan")
     page.locator("#f-max").fill("32000")
+    page.locator("#submit").click()
+    expect(page.locator("#daily-plan-preview")).to_contain_text("Vista previa")
     submit(page)
     click(page,"tab","Inicio")
     page.get_by_text("Movimientos recientes",exact=True).click()

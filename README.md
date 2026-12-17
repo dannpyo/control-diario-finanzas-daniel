@@ -179,3 +179,15 @@ Los gastos cotidianos se asignan primero al presupuesto vinculado y luego, si fa
 Al importar la planificación heredada, se prioriza la fecha específica de la partida y después `planning.asOf` o la fecha que figure en el bloque importado. Cuando solo hay una fecha de corte heredada, se usa como referencia. Los límites `dailyIdeal` y `dailyMax` quedan en el conjunto cotidiano. `holidayIdeal` y `holidayMax` se guardan como partida extraordinaria. Los componentes identificados con certeza conservan sus vínculos y se muestran dentro de su presupuesto agregado. **Revisión de presupuestos importados** permite confirmar solapamientos ambiguos y el consumo que formaba parte de la línea de base. La migración no genera movimientos y puede aplicarse de nuevo sin duplicar partidas.
 
 `node --test tests/*.test.mjs` verifica los cálculos. La prueba `python3 tests/browser_v251.py` usa el respaldo ficticio de `tests/fixtures/budget-v251.json` para comprobar el flujo de revisión, reimportación y edición sin conexión.
+
+## V2.5.2 · Indicadores diarios y semanales
+
+En **Inicio → Puedo gastar hoy** o **Me queda esta semana**, abrí **Editar planificación cotidiana**. Podés elegir el ideal y el máximo, la fecha de referencia, el horizonte, los presupuestos incluidos y los movimientos cuyo consumo ya formaba parte del cálculo. La vista previa muestra el efecto antes de confirmar. La planificación no modifica los movimientos ni el saldo bancario.
+
+El presupuesto restante guarda los límites iniciales, la fecha de creación y los identificadores e importes de los movimientos incluidos. A partir de ese punto, el consumo es la diferencia entre los movimientos vigentes y la línea de base. Una edición cuenta por su diferencia y una anulación libera el importe correspondiente. Los gastos sin presupuesto asignado solo se incorporan si su categoría se puede vincular a una partida cotidiana incluida.
+
+El disponible se limita por la liquidez después de proteger compromisos y reservas. Se divide entre los días del horizonte. La cifra semanal usa los días restantes de la semana dentro de ese mismo horizonte. Los importes se redondean hacia abajo en guaraníes. Los gastos reales del día y de la semana se muestran aparte. Cuando hay un plan conjunto, se usan sus límites y los límites de las categorías se muestran como referencia. Sin plan conjunto se mantienen los presupuestos cotidianos de cada categoría.
+
+Al actualizar un respaldo V2.5 o V2.5.1, el indicador pide revisión si los movimientos ya contemplados no se pueden reconstruir con certeza. El editor permite confirmarlos. La actualización conserva el libro financiero, las obligaciones, los saldos y el catálogo de promociones.
+
+`node --test tests/*.test.mjs` verifica el caso de aceptación y las regresiones. `python3 tests/browser_v252.py` comprueba una actualización desde V2.5.1, la revisión de la línea de base y la reimportación sin conexión con un libro ficticio.

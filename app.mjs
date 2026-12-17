@@ -1,4 +1,4 @@
-import {budgetTypes,budgetType,budgetTransaction,isDaily} from './budget-policy.mjs';
+import {budgetTypes,budgetType,budgetTransaction,isDaily,dailyPostings} from './budget-policy.mjs';
 import {spendingPosition} from './daily-budget.mjs';
 import * as Plan from './planning.mjs';
 import {planningUI} from './planning-ui.mjs';
@@ -34,28 +34,36 @@ const summaryTile = (title,amount,help) => `<div class="summary-tile"><small>${e
 function spendingCard(){
     const x=spendingPosition(s,d);
     const metric=(title,period)=>`<button type="button" data-act="spending-details" class="daily-metric daily-${period.tone}">
-        <span>${title}</span><strong class="num">${M(period.amount)}</strong>
+        <span>${title}</span><strong class="num">${period.amount==null?'Por revisar':M(period.amount)}</strong>
         <small>${esc(period.status)}</small></button>`;
     return '<section class="card daily-spending" aria-label="Gasto cotidiano">'
         +metric('Puedo gastar hoy',x.today)+metric('Me queda esta semana',x.week)+'</section>';
 }
 function spendingBreakdown(){
     const x=spendingPosition(s,d);
-    return row('Ideal restante hoy',M(x.today.ideal))+row('Máximo restante hoy',M(x.today.max))
-        +row('Ideal restante esta semana',M(x.week.ideal))+row('Máximo restante esta semana',M(x.week.max))
+    const cash=value=>value==null?'Por revisar':M(value);
+    const warnings=x.review?'<p>Confirmá qué movimientos estaban incluidos al establecer el presupuesto restante.</p>':'';
+    const movementTotals=x.joint&&!x.totals?.review
+        ?row('Consumo posterior al plan',M(x.totals.consumed))+row('Exceso sobre el máximo inicial',M(Math.max(0,-x.budgetMax)),'Sobre el ideal inicial '+M(Math.max(0,-x.budgetIdeal)))
+        :'';
+    return btn('Editar planificación cotidiana','daily-plan')+warnings
+        +row('Ideal restante hoy',cash(x.today.ideal))+row('Máximo restante hoy',cash(x.today.max))
+        +row('Ideal restante esta semana',cash(x.week.ideal))+row('Máximo restante esta semana',cash(x.week.max))
         +row('Gastado hoy',M(x.today.spent))+row('Gastado esta semana',M(x.week.spent),'Semana desde '+D(x.monday))
-        +row('Presupuesto cotidiano restante',M(x.budgetIdeal),'Al ideal · máximo restante '+M(x.budgetMax))
+        +row('Presupuesto cotidiano restante',cash(x.review?null:x.budgetIdeal),
+            'Al ideal · máximo restante '+cash(x.review?null:x.budgetMax))
         +(x.joint?row('Límite conjunto',M(x.joint.max),'Ideal '+M(x.joint.ideal)+(x.joint.asOf?' desde '+D(x.joint.asOf):'')):'')
+        +movementTotals
         +row('Liquidez para gasto cotidiano',M(x.liquidity))+row('Disponible sin comprometer ni presupuestar',M(x.nonCommitted))
         +row('Próximo ingreso previsto',x.next||'Sin fecha','Los cobros previstos se excluyen del saldo actual')
         +row('Días para distribuir',String(x.remainingDays),'Hasta '+D(x.through))
         +(x.fallback?'<p>Sin un cobro previsto se utiliza un horizonte de 30 días.</p>':'')
-        +'<p>Se reparte el presupuesto restante entre los días del periodo. El importe para gastar queda limitado por el máximo conjunto y la liquidez después de proteger los fondos.</p>'
+        +'<p>El restante se divide entre los días disponibles. El importe semanal usa los días de esta semana dentro del mismo horizonte. Los gastos del día y de la semana se muestran como referencia.</p>'
         +'<h3>Fondos protegidos</h3>'+row('Obligaciones y objetivos próximos',M(x.commitments))+row('Compras respaldadas con efectivo',M(x.cardReserve))
         +row('Ahorro y otras partidas protegidas',M(x.otherBudgets))+row('Reservas asignadas',M(x.virtual))+row('Colchón de seguridad',M(x.buffer))
         +'<h3>Deudas con cobros previstos</h3>'+(x.plannedDebts.map(p=>row(p.name,M(p.allocated),
             [p.source,p.date&&D(p.date),p.due&&'Vence '+D(p.due),p.risk].filter(Boolean).join(' · '))).join('')||'<p>Sin deudas asociadas a un cobro futuro.</p>')
-        +'<h3>Presupuestos incluidos</h3>'+(x.rules.map(b=>row(b.name,M(b.max),'Ideal '+M(b.idealLimit)+' · máximo '+M(b.maxLimit)
+        +'<h3>Presupuestos incluidos</h3>'+(x.rules.map(b=>row(b.name,b.review?'Por revisar':M(b.max),'Ideal '+M(b.idealLimit)+' · máximo '+M(b.maxLimit)
             +' · consumido '+M(b.spent)+' · ideal restante '+M(b.ideal))).join('')||'<p>Sin presupuestos cotidianos configurados.</p>')
         +'<h3>Presupuestos excluidos</h3>'+(x.excluded.map(b=>row(b.name,budgetTypes[b.type],
             'Ideal '+M(b.ideal)+' · máximo '+M(b.max)+' · consumido '+M(b.spent))).join('')||'<p>Sin partidas excluidas.</p>')
@@ -121,7 +129,7 @@ function backupsView() {
         +btn('Respaldos de promociones','promos'));
 }
 async function commit(next, options) {
-    revision = await save(E.validate(next), 'current', revision, options);
+    revision = await save(E.validate(E.syncDailyPlanConsumption(next)), 'current', revision, options);
     s = next;
     if(!options?.guard || !('value' in options.guard)) render();
 }
@@ -476,41 +484,93 @@ function baselineMovements(book,period,asOf,match,included){
 
 function openDailyPlan(period=d.slice(0,7)){
     const prior=s.planning?.dailyBudgets?.[period];
-    const asOf=prior?.asOf||d;
-    const eligible=E.budgetView(s,asOf).filter(isDaily);
-    const match=t=>eligible.some(b=>budgetTransaction(s,b,t));
-    const list=s.transactions.filter(t=>t.date?.slice(0,7)===period&&t.date<=asOf&&match(t));
-    open('Límite cotidiano conjunto',fld('period','Mes','month',period,'required')
-        +select('mode','Alcance',[['month','Total mensual'],['remaining','Restante desde una fecha']],prior?.remaining?'remaining':'month')
-        +fld('asOf','Fecha del presupuesto restante','date',asOf)
-        +select('end','Distribuir hasta',[['income','Próximo cobro o fin de mes'],['month','Fin de mes']],prior?.endMode||'income')
-        +fld('ideal','Ideal conjunto','number',prior?.ideal??'','required min="0" step="1"')
-        +fld('max','Máximo conjunto','number',prior?.max??'','required min="0" step="1"')
-        +fld('baseline','Consumo previo incluido (opcional)','number',prior?.spentAtPlan??'','min="0" step="1"')
-        +(prior?.baselineReview?'<p>Confirmá el consumo incluido al fijar el restante. Podés seleccionar movimientos o ingresar el importe.</p>':'')
-        +baselineMovements(s,period,asOf,match,prior?.includedMovementIds||[])
-        +select('baselineMode','Línea de base',[['value','Usar el importe confirmado o el consumo a la fecha'],['selected','Usar movimientos seleccionados']]),async f=>{
-            const ideal=+f.ideal,max=+f.max,remaining=f.mode==='remaining';
+    const captured=new Map((prior?.baselineMovements||[]).map(t=>[t.id,t.amount]));
+    const initialSelection=new Set(captured.size?captured.keys():prior?.includedMovementIds||[]);
+    const originalDate=prior?.asOf||d;
+    const initialKnown=[...captured.values()].reduce((n,v)=>n+v,0);
+    let budgets=[],postings=[],preview=null,categoryPeriod;
+    const budgetList=()=>[...$('daily-plan-categories').querySelectorAll('input:checked')].map(i=>i.value);
+    const selectedList=()=>[...$('daily-plan-postings').querySelectorAll('input:checked')].map(i=>i.value);
+    function refreshLists({initial=false}={}){
+        const target=$('f-period').value;
+        const asOf=$('f-asOf').value;
+        if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(target))return;
+        const usableDate=F.validDay(asOf)&&asOf.startsWith(target)?asOf:target===d.slice(0,7)?d:target+'-01';
+        const oldPostings=initial?initialSelection:new Set(selectedList());
+        budgets=E.budgetView(s,usableDate);
+        if(categoryPeriod!==target){
+            const preselected=initial&&Array.isArray(prior?.budgetIds)?prior.budgetIds:null;
+            $('daily-plan-categories').innerHTML=budgets.filter(isDaily).map(b=>
+                `<label><input type="checkbox" value="${esc(b.id)}" ${preselected==null||preselected.includes(b.id)?'checked':''}> ${esc(b.name)}</label>`).join('')
+                ||'<p>Clasificá los presupuestos que quieras incluir como cotidianos.</p>';
+            categoryPeriod=target;
+        }
+        const eligible=dailyPostings(s,budgets,usableDate,{budgetIds:budgetList()});
+        postings=[...eligible].sort((a,b)=>b.date.localeCompare(a.date));
+        const newPlan=!prior||target!==period;
+        $('daily-plan-postings').innerHTML=postings.map(t=>
+            `<label><input type="checkbox" value="${esc(t.id)}" ${oldPostings.has(t.id)||initial&&newPlan?'checked':''}>
+                ${esc(D(t.date))} · ${esc(t.description||t.category||'Movimiento')} · ${esc(M(t.amount))}</label>`).join('')||
+            '<p>Sin movimientos elegibles hasta la fecha de referencia.</p>';
+    }
+
+    open('Editar planificación cotidiana',fld('period','Mes','month',period,'required')
+        +select('mode','Alcance',[['month','Total mensual'],['remaining','Restante desde una fecha']],prior?.remaining||!prior?'remaining':'month')
+        +fld('asOf','Fecha de referencia','date',originalDate)
+        +select('end','Horizonte de distribución',[['income','Próximo cobro o fin de mes'],['month','Fin de mes']],prior?.endMode||'income')
+        +fld('ideal','Ideal inicial','number',prior?.ideal??'','required min="0" step="1"')
+        +fld('max','Máximo inicial','number',prior?.max??'','required min="0" step="1"')
+        +'<fieldset><legend>Categorías incluidas</legend><div id="daily-plan-categories"></div></fieldset>'
+        +'<details><summary>Consumo ya contemplado</summary><div id="daily-plan-postings"></div>'
+        +fld('baseline','Consumo anterior sin movimiento vinculado','number',prior?.baselineReview?'':Math.max(0,(prior?.spentAtPlan||0)-initialKnown),'min="0" step="1"')
+        +select('baselineMode','Importes de los movimientos',[['keep','Conservar importes de la línea de base existente'],['current','Tomar importes actuales']],prior?.baselineReview?'current':'keep')+'</details>'
+        +(prior?.baselineReview?'<p>Revisá los movimientos incluidos antes de confirmar un nuevo punto de partida.</p>':'')
+        +'<div id="daily-plan-preview" aria-live="polite"></div>',async f=>{
+            const ideal=+f.ideal,max=+f.max,remaining=f.mode==='remaining',budgetIds=budgetList(),ids=selectedList();
             if(!F.isAmount(ideal)||!F.isAmount(max)||max<ideal)throw Error('El máximo debe ser igual o superior al ideal');
-            if(remaining&&(!F.validDay(f.asOf)||!f.asOf.startsWith(f.period)||f.asOf>d))throw Error('La fecha de planificación debe corresponder al mes indicado');
-            const next=structuredClone(s),p=(next.planning??={}),limits=(p.dailyBudgets??={});
-            const record={ideal,max,remaining,endMode:f.end};
+            if(!budgetIds.length&&budgets.some(isDaily))throw Error('Seleccioná al menos un presupuesto cotidiano');
+            if(remaining&&(!F.validDay(f.asOf)||!f.asOf.startsWith(f.period)||f.asOf>d))throw Error('La fecha de referencia debe corresponder al mes indicado');
+            const extra=remaining?+(f.baseline||0):0;
+            if(!F.isAmount(extra))throw Error('Consumo anterior inválido');
+            const signature=JSON.stringify([f,budgetIds,ids]);
+            if(preview?.signature===signature&&preview.source===s){
+                await commit(preview.next);return true;
+            }
+            const createdAt=new Date().toISOString();
+            const next=structuredClone(s),planning=(next.planning??={}),limits=(planning.dailyBudgets??={});
+            const record={ideal,max,remaining,endMode:f.end,budgetIds,createdAt,baselineVersion:2};
             if(remaining){
-                const daily=E.budgetView(s,f.asOf).filter(isDaily);
-                const selected=list.filter((t,i)=>f['base-'+i]&&t.date<=f.asOf&&t.date.startsWith(f.period));
-                if(f.baselineMode==='selected'&&(f.asOf!==asOf||f.period!==period))throw Error('Volvé a abrir el periodo para seleccionar los movimientos correctos');
-                const available=s.transactions.filter(t=>t.date?.slice(0,7)===f.period&&t.date<=f.asOf&&daily.some(b=>budgetTransaction(s,b,t)));
-                const opening=daily.reduce((n,b)=>n+(b.spent||0),0);
-                const used=f.baselineMode==='selected'?selected:available;
-                const manual=f.baselineMode==='value'&&f.baseline!=='';
-                if(prior&&f.asOf!==asOf&&manual&&+f.baseline===prior.spentAtPlan)throw Error('Confirmá el consumo de la nueva fecha o vaciá ese campo para calcularlo');
-                const base=manual?+f.baseline:opening+used.reduce((n,t)=>n+t.amount,0);
-                if(!F.isAmount(base))throw Error('Consumo previo inválido');
-                Object.assign(record,{asOf:f.asOf,spentAtPlan:base,includedMovementIds:manual?null:used.map(t=>t.id)});
+                const baselineMovements=postings.filter(t=>ids.includes(t.id)&&t.date<=f.asOf).map(t=>({
+                    id:t.id,amount:f.baselineMode==='keep'&&f.asOf===originalDate?(captured.get(t.id)??t.amount):t.amount
+                }));
+                Object.assign(record,{asOf:f.asOf,baselineMovements,includedMovementIds:baselineMovements.map(t=>t.id),
+                    spentAtPlan:extra+baselineMovements.reduce((n,t)=>n+t.amount,0),baselineReview:false});
             }
             limits[f.period]=record;
-            await commit(next);return true;
-        });
+            const previewDate=f.period===d.slice(0,7)?d:record.asOf||f.period+'-01';
+            const x=spendingPosition(next,previewDate);
+            $('daily-plan-preview').innerHTML='<h3>Vista previa de la planificación</h3>'
+                +row('Fecha de referencia',D(record.asOf||f.period+'-01'))
+                +row('Consumo incluido',M(record.spentAtPlan||0),(record.baselineMovements?.length||0)+' movimientos')
+                +row('Consumo posterior',M(x.totals?.consumed??0))
+                +row('Ideal restante',M(x.budgetIdeal))+row('Máximo restante',M(x.budgetMax))
+                +row('Máximo diario orientativo',M(x.today.max))+row('Máximo semanal orientativo',M(x.week.max))
+                +row('Horizonte',D(x.through),x.remainingDays+' días');
+            preview={signature,next,source:s};
+            $('submit').textContent='Confirmar planificación';
+            $('daily-plan-preview').scrollIntoView({block:'nearest'});
+            return false;
+        },'Ver vista previa');
+    refreshLists({initial:true});
+    const fields=$('daily-plan-preview').parentElement, editor=$('daily-plan-preview');
+    const edit=event=>{
+        if($('daily-plan-preview')!==editor){fields.removeEventListener('input',edit);return;}
+        preview=null;
+        $('submit').textContent='Ver vista previa';
+        $('daily-plan-preview').textContent='';
+        if(event.target.id==='f-period'||event.target.id==='f-asOf'||event.target.closest('#daily-plan-categories'))refreshLists();
+    };
+    fields.addEventListener('input',edit);
 }
 
 function openBudgetReview(id){
