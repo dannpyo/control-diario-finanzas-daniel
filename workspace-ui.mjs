@@ -31,22 +31,22 @@ export function createWorkspaceUI(ctx) {
     let accountId, accountFilter = {}, obligationFilter = 'all', obligationId;
     let calendarMonth, calendarMode = 'month';
 
-    function accountCard(account, clickable) {
+    function accountCard(account, clickable, compact=false) {
         const position = F.accountPosition(state(),account,day());
         return accountFace(account,{
-            esc,M,clickable,name:F.accountLabel(account),amount:position.real,
+            esc,M,clickable,compact,name:F.accountLabel(account),amount:position.real,
             label:Object.hasOwn(F.accountTypes,account.type)?F.accountTypes[account.type]:'Tipo sin definir',
             reconciliation:account.archived?'Archivada':position.reconciled?'Conciliada hoy':'Por conciliar',
             updated:D(position.updated)
         });
     }
 
-    function accountTiles(accounts, showActions=false) {
-        return `<div class="account-grid">${accounts.map(a=>showActions
+    function accountTiles(accounts, showActions=false, compact=false) {
+        return `<div class="account-grid${compact?' home-account-grid':''}">${accounts.map(a=>showActions
             ? `<article class="account-panel-item">${accountCard(a,true)}
                 <div class="actions account-panel-actions">${btn('Editar','account-edit',a.id)}
                     ${a.archived?'':btn('Conciliar','account-reconcile',a.id)}</div></article>`
-            : accountCard(a,true)).join('')}</div>`;
+            : accountCard(a,true,compact)).join('')}</div>`;
     }
 
     let editInputs;
@@ -376,10 +376,14 @@ export function createWorkspaceUI(ctx) {
                     }));
             }
             if (a==='ob-plan') {
+                const incomes=E.incomes(s,E.addDays(d,1),E.addDays(d,366));
+                const funding=E.cardFundingPlans(s,d).find(p=>p.id===id);
                 open('Planificar pago',row('Vencimiento contractual',D(o.dueDate)||'Por confirmar')
+                    +(funding?row('Cobertura prevista',M(funding.allocated),funding.source+' · '+funding.risk):'')
+                    +opt('funding','Fuente prevista de pago',[['','Efectivo existente'],...incomes.map(i=>[i.id,i.name+' · '+D(i.date)])],o.fundingIncomeId)
                     +dateInput('date','Fecha sugerida de pago',o.suggestedDate||o.dueDate||d),
                     f=>{if(f.date&&o.dueDate&&f.date>o.dueDate&&!confirm('La fecha sugerida es posterior al vencimiento contractual. ¿Guardar el plan?'))return false;
-                        return update(next=>saveOb(next,o,{suggestedDate:f.date||null}));});
+                        return update(next=>saveOb(next,o,{suggestedDate:f.date||null,fundingIncomeId:f.funding||null}));});
             }
             if (a==='ob-historical') {
                 open('Registrar pago histórico','<p>Usá este registro solo si el pago ya está reflejado en los saldos de apertura. Se reduce el pendiente sin tocar el saldo bancario.</p>'

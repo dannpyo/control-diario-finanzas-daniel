@@ -416,3 +416,11 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
 .daily-warn {background:#fff2cb;color:#624400;border-color:#c5982c}
 .daily-bad {background:#fbe5e3;color:#80261f;border-color:#cd8b83}
 .tx-row-actions {margin:3px 0 8px}
+
+.home-account-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+.home-account-grid .account-face {min-height:60px;padding:9px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 6px}
+.home-account-grid .account-brand {grid-row:1}
+.home-account-grid .account-brand svg {width:16px;height:16px}
+.home-account-grid .account-alias {grid-column:2;grid-row:1;margin:0}
+.home-account-grid .account-balance {grid-column:2;grid-row:2;white-space:normal}
+.home-account-grid :is(.account-type,.account-caption,.account-symbols) {display:none}

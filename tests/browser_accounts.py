@@ -78,7 +78,7 @@ def run(browser, url, site, screenshots):
     for filename in asset_list():
         shutil.copy(ROOT / filename, site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':15'))&&!keys.some(k=>k.endsWith(':8')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':16'))&&!keys.some(k=>k.endsWith(':8')))")
     context.set_offline(True)
     page.reload()
     balance(page, 3510000)
@@ -137,17 +137,17 @@ def run(browser, url, site, screenshots):
     page.locator("#f-home").select_option("no")
     submit(page)
     click(page, "tab", "Inicio")
-    assert titles(page) == ["bnf"]
+    assert titles(page)[0] == "bnf" and len(titles(page)) == 6 and "itau" not in titles(page)
     click(page, "accounts")
     click(page, "account-detail", "itau")
     click(page, "account-edit", "itau")
     page.locator("#f-home").select_option("yes")
     submit(page)
     click(page, "tab", "Inicio")
-    assert titles(page) == ["itau", "bnf"]
+    assert titles(page)[:2] == ["itau", "bnf"] and len(titles(page)) == 7
     page.locator("#privacy").click()
     expect(page.locator("#balance")).to_have_text("•••• ₲")
-    expect(page.locator(".account-balance")).to_have_text(["•••• ₲","•••• ₲"])
+    expect(page.locator(".account-balance")).to_have_text(["•••• ₲"] * 7)
     page.locator("#privacy").click()
     balance(page, 3510000)
 
@@ -213,7 +213,7 @@ def run(browser, url, site, screenshots):
     # Preferences and accounting data are restored from IndexedDB while still offline.
     page.reload()
     balance(page, 3605000)
-    assert titles(page) == ["itau","bnf"]
+    assert titles(page)[:2] == ["itau","bnf"] and len(titles(page)) == 7
     updated = finance_export(page)
     assert len(updated["accounts"]) == len(prior_book["accounts"])
     assert [a["id"] for a in updated["accounts"]] == [a["id"] for a in prior_book["accounts"]]

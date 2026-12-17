@@ -205,19 +205,20 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
         }
         if(a==='plan-card'){
             const c=s.cards.find(x=>x.id===id),debt=E.cardLedger(s,c).debt;
-            const nextIncome=E.incomes(s,d,E.addDays(d,62)).find(i=>i.date>d&&i.sourceId);
+            const fundingOptions=E.incomes(s,E.addDays(d,1),E.addDays(d,366));
             const cutoff=c.nextDueDate||E.cardLedger(s,c).buckets.map(b=>b.due).filter(Boolean).sort()[0];
             const funding=c.settlementAccountId?E.accountBalance(s,c.settlementAccountId):E.balance(s);
             open('Conciliar y planificar tarjeta',row('Deuda calculada',M(debt))+amount('observed','Deuda informada',c.confirmedDebt)
                 +select('blocked','Estado del pago',[['no','Habilitado'],['yes','Restringido por banco']],c.paymentRestriction?.active?'yes':'no')
                 +date('retry','Reintento tentativo',c.paymentRestriction?.retryDate)+date('planned','Liquidación prevista',c.plannedSettlementDate)
                 +select('account','Cuenta para liquidar',[['','Sin definir'],...accounts()],c.settlementAccountId)
-                +select('timing','Fecha del plan',[['manual','Usar fecha indicada'],...(nextIncome?[['salary','Próximo salario previsto · '+nextIncome.date]]:[])])
+                +select('funding','Fuente de liquidación',[['','Efectivo existente'],...fundingOptions.map(i=>[i.id,i.name+' · '+i.date]),
+                    ...(c.fundingIncomeId&&!fundingOptions.some(i=>i.id===c.fundingIncomeId)?[[c.fundingIncomeId,'Cobro anterior · por verificar']]:[])],c.fundingIncomeId)
                 +row('Cobertura efectiva para liquidar',M(Math.min(debt,funding)))
-                +(nextIncome?row('Próximo salario previsto',M(nextIncome.remaining),cutoff&&nextIncome.date>cutoff?'Posterior al vencimiento · riesgo de mora':nextIncome.date+' · sujeto a acreditación'):'')
+                +row('Vencimiento registrado',cutoff||'Por confirmar','Los vencimientos anteriores al cobro conservan respaldo en efectivo')
                 +select('protect','Reserva de deuda',[['keep','Conservar reserva actual'],['full','Proteger toda la deuda']]),f=>update(n=>{
                     const card=n.cards.find(x=>x.id===id);Object.assign(card,{confirmedDebt:opt(f.observed),debtObservedDate:d,
-                        paymentRestriction:{active:f.blocked==='yes',retryDate:f.retry||null},plannedSettlementDate:f.timing==='salary'?nextIncome?.date:f.planned||null,settlementAccountId:f.account||null});
+                        paymentRestriction:{active:f.blocked==='yes',retryDate:f.retry||null},plannedSettlementDate:fundingOptions.find(i=>i.id===f.funding)?.date||f.planned||null,fundingIncomeId:f.funding||null,settlementAccountId:f.account||null});
                     const old=E.cardLedger(n,card).oldDebt;
                     if(f.protect==='full'&&old){
                         E.reserve(n,id,old,card.name);

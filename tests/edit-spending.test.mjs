@@ -142,7 +142,7 @@ test('mantiene déficits visibles, no incluye el ingreso futuro y conserva reser
 
 test('distingue semana y mes, usa excepción mensual y expone la hipótesis sin cobro',()=>{
     const s=sample();s.incomes.scheduled=[];
-    const feb={id:'food-feb',seriesId:'food',period:'2026-02',amount:4000,idealAmount:4000,maxAmount:8000,oneOff:true,monthOverride:true};
+    const feb={id:'food-feb',spendingClass:'daily',seriesId:'food',period:'2026-02',amount:4000,idealAmount:4000,maxAmount:8000,oneOff:true,monthOverride:true};
     s.budgets.push(feb);
     post(s,{amount:4000,date:'2026-01-30'});
     const sun=spendingPosition(s,'2026-02-01');
