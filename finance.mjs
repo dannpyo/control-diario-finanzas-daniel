@@ -41,7 +41,7 @@ export function assignIncomeDestination(book, id, accountId, date) {
     return next;
 }
 
-export function reconcile(book, accountId, amount, date, note = '') {
+export function reconcile(book, accountId, amount, date, note = '',reference='') {
     const account = book.accounts.find(a => a.id === accountId);
     if (!account || !isAmount(amount) || !validDay(date) || date < book.metadata.cutoffDate
         || date > E.today() || (account.reconciliation?.date ?? '') > date) {
@@ -56,7 +56,7 @@ export function reconcile(book, accountId, amount, date, note = '') {
         id, type:difference > 0 ? 'income' : 'expense', amount:Math.abs(difference), accountId, date,
         adjustment:true, description:note || 'Ajuste de conciliación'
     });
-    target.reconciliation = {date, reported:amount, recorded, difference, movementId:id, note};
+    target.reconciliation = {date, reported:amount, recorded, difference, movementId:id, note, ...(reference?{reference}:{})};
     target.reconciliationHistory = [...(target.reconciliationHistory || []), target.reconciliation];
     return next;
 }
@@ -70,7 +70,7 @@ export function accountTotals(book, id, month) {
     const totals = {income:0, expense:0, received:0, sent:0, adjustment:0};
     for (const t of accountMovements(book,id)) {
         if (t.voided || t.historical || t.affectsBalance === false || !t.date?.startsWith(month)) continue;
-        if (t.adjustment) totals.adjustment += t.type === 'income' ? t.amount : -t.amount;
+        if(t.adjustment||t.reconciliationOnly)totals.adjustment+=t.type==='income'||t.toAccountId===id?t.amount:-t.amount;
         else if (t.type === 'transfer') totals[t.toAccountId === id ? 'received' : 'sent'] += t.amount;
         else totals[t.type] += t.amount;
     }
@@ -98,7 +98,7 @@ export function historicalPayment(book, obligation, fields) {
     return next;
 }
 
-export const editable = t => t && !t.voided && !t.historical && !t.adjustment && !t.salaryBatchId;
+export const editable = t => t && !t.voided && !t.historical && !t.adjustment && !t.salaryBatchId && !t.settlementBatchId && !t.reconciliationOnly;
 const cardSensitive = t => t.cardAction || t.promotionId || t.promoAction || t.subscriptionId || t.debitCardId;
 
 export function editMovement(book, id, patch) {
@@ -108,6 +108,7 @@ export function editMovement(book, id, patch) {
     const next = structuredClone(book);
     const candidate = {...original};
     for (const key of ['description','category','budgetId']) if (Object.hasOwn(patch,key)) candidate[key] = patch[key];
+    if(candidate.category!==original.category)candidate.originalCategory=original.originalCategory??original.category??null;
     const accounting = ['date','amount','paymentMethod','accountId','toAccountId','obligationId'];
     const changesLedger = accounting.some(key => Object.hasOwn(patch,key) && original[key] !== patch[key]);
     if (changesLedger) {
@@ -244,17 +245,28 @@ export function scheduleEntries(book, from, through) {
     const append = (date, label, type, id, amount) => {
         if (date && date >= from && date <= through) items.push({date,label,type,id,amount});
     };
+    const upcoming=E.incomes(book,from,through);
     for (const o of E.obligations(book,through)) {
         append(o.dueDate,o.name,o.dueDateEstimated ? 'Fecha estimada' : 'Vencimiento',o.id,o.remaining);
         append(o.suggestedDate,o.name,'Pago planificado',o.id,o.remaining);
-        append(o.expectedDebitDate || (o.automatic ? o.dueDate : null),o.name,'Débito previsto',o.id,o.remaining);
+        if(o.collectionMode==='salary_withheld_at_credit'){
+            const salary=upcoming.find(i=>i.sourceId===o.salarySourceId&&i.date.slice(0,7)===o.dueDate?.slice(0,7)
+                &&(o.salaryPayoutId==null||i.payoutId===o.salaryPayoutId));
+            append(salary?.date,o.name,'Retención al acreditar salario',o.id,o.remaining);
+        }else append(o.expectedDebitDate || (o.automatic ? o.dueDate : null),o.name,'Débito previsto',o.id,o.remaining);
     }
     for (const t of book.transactions) {
         if (!t.voided && (t.obligationId || t.cardAction === 'payment')) {
             append(t.date,t.description || 'Pago','Pago efectivo',t.obligationId,t.amount);
         }
     }
-    for (const card of book.cards) append(card.recommendedPaymentDate,card.name,'Fecha sugerida de liquidación',card.id,E.cardLedger(book,card).debt);
-    for (const i of E.incomes(book,from,through)) append(i.date,i.name,'Acreditación prevista',null,i.remaining);
+    for (const card of book.cards) append(card.plannedSettlementDate||card.recommendedPaymentDate,card.name,'Fecha sugerida de liquidación',card.id,E.cardLedger(book,card).debt);
+    for(const g of book.goals.filter(g=>!['archived','completed','paused'].includes(g.status))){
+        for(const m of g.paymentPlan||[]){
+            const paid=book.transactions.filter(t=>!t.voided&&t.type==='expense'&&t.milestoneId===m.id&&m.id).reduce((n,t)=>n+t.amount,0);
+            if(m.amount==null||paid<m.amount)append(m.date,g.name+' · '+m.name,'Hito de objetivo',m.id,m.amount==null?null:m.amount-paid);
+        }
+    }
+    for (const i of upcoming) append(i.date,i.name,'Acreditación prevista',null,i.remaining);
     return items.sort((a,b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type));
 }

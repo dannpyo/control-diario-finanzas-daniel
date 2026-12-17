@@ -1,3 +1,4 @@
+import {milestoneProgress} from './planning.mjs';
 import * as E from './engine.mjs';
 import * as F from './finance.mjs';
 import {colors, displayDates as D, icon, iconNames, labelStatus as status} from './ui.mjs';
@@ -50,9 +51,9 @@ export function createWorkspaceUI(ctx) {
 
     function transactionRow(t, id) {
         const income = t.type === 'income' || t.type === 'transfer' && t.toAccountId === id;
-        const detail = [D(t.date), t.historical?'Histórico':t.voided?'Anulado':t.adjustment?'Conciliación':
+        const detail = [D(t.date), t.historical?'Histórico':t.voided?'Anulado':t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed'?'Ruta por verificar':t.adjustment?'Conciliación':
             t.type==='transfer'?'Transferencia':t.cardAction==='payment'?'Pago de tarjeta':t.category].filter(Boolean).join(' · ');
-        return row(t.description || t.name || 'Movimiento',(income?'+':'−')+M(t.amount),detail);
+        return row(t.description || t.name || 'Movimiento',(income?'+':'−')+M(t.amount),detail)+(t.type==='transfer'&&!t.voided&&(t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed')?btn('Verificar ruta','plan-route',t.id):'');
     }
 
     function accountsView() {
@@ -91,6 +92,7 @@ export function createWorkspaceUI(ctx) {
             +card('Tarjetas de débito vinculadas',linked.length?linked.map(c=>
                 `<div class="account-linked">${icon('card')}${btn(c.name,'debit-detail',c.id)}</div>`).join(''):
                 empty('Sin tarjetas de débito vinculadas.'))
+            +card('Reservas de la cuenta',s.reserves.filter(r=>!r.released&&r.accountId===a.id).map(r=>row(r.name||'Reserva',M(E.effectiveReserve(s,r)),r.date)).join('')||empty('Sin reservas asignadas.'))
             +card('Ingresos previstos asociados',incoming.length?incoming.map(i=>row(i.name,M(i.remaining),i.date||'Sin fecha prevista')
                 +btn('Confirmar cobro','receive',i.id)).join(''):empty('Sin cobros pendientes asociados.'))
             +card('Movimientos',btn('Filtros','account-filter',a.id)
@@ -191,11 +193,14 @@ export function createWorkspaceUI(ctx) {
     function goalsView() {
         return card('Objetivos',btn('Nuevo objetivo','goal-edit','','primary')
             + state().goals.map(g => {
-                const p = F.goalProgress(state(),g);
+                const p = F.goalProgress(state(),g), milestones=milestoneProgress(state(),g);
                 return `<article class="entry"><div class="entry-heading"><span class="tile-icon">${icon(g.icon||'goal')}</span>
                     <div><h3>${esc(g.name)}</h3><small>${status(p.status)}${g.targetDate?' · '+esc(D(g.targetDate)):''}</small></div>
                     <strong class="num">${p.amount===null?'Por definir':M(p.amount)}</strong></div>
                     <progress aria-label="Avance de ${esc(g.name)}" max="100" value="${p.percent}"></progress>
+                    ${row('Pagado',M(milestones.paid))}${row('Reservado',M(milestones.reserved))}${row('Pendiente de pagar',milestones.toPay==null?'Por definir':M(milestones.toPay))}${row('Pendiente de financiar',milestones.toFund==null?'Por definir':M(milestones.toFund))}
+                    ${(g.paymentPlan||[]).map(m=>row(m.name,m.amount==null?'Importe pendiente':M(m.amount),m.date||'Fecha por definir')+btn('Editar hito','plan-editmilestone',JSON.stringify([g.id,m.id]))).join('')}
+                    ${btn('Agregar hito','plan-milestone',g.id)}${g.paymentPlan?.length?btn('Pagar hito','plan-paygoal',g.id):''}
                     ${row('Acumulado',M(p.saved),p.percent+' %')}${row('Restante',p.remaining===null?'Por definir':M(p.remaining))}
                     <div class="actions">${!['completed','archived','paused'].includes(p.status)?btn('Reservar','reservegoal',g.id):''}
                     ${p.reserved?btn('Liberar','goal-release',g.id):''}${btn('Editar','goal-edit',g.id)}
@@ -226,7 +231,7 @@ export function createWorkspaceUI(ctx) {
     function calendarEntries(first,last){
         return [...F.scheduleEntries(state(),first,last),...ctx.memberCalendar(first,last)].sort((a,b)=>a.date.localeCompare(b.date));
     }
-    const eventRow=item=>item.benefitId?row(item.label,item.detail,item.type)+btn('Ver beneficio','promo-detail',item.benefitId):row(item.label,M(item.amount),item.type);
+    const eventRow=item=>item.benefitId?row(item.label,item.detail,item.type)+btn('Ver beneficio','promo-detail',item.benefitId):row(item.label,item.amount==null?'Importe por definir':M(item.amount),item.type);
     function calendarView(projections) {
         const d = day();
         calendarMonth ||= d.slice(0,7);
@@ -335,8 +340,8 @@ export function createWorkspaceUI(ctx) {
             async f=>{if(f.from&&f.through&&f.from>f.through)throw Error('El rango de fechas está invertido');accountFilter=f;render();return true;},'Aplicar');
         if (a==='account-reconcile') {
             open('Conciliar cuenta','<p>Si el saldo informado difiere, se registrará un ajuste con fecha y motivo.</p>'
-                +amountInput('amount','Saldo confirmado',E.accountBalance(s,id),true)+dateInput('date','Fecha del saldo',d)+note('note','Observación'),
-                async f=>{const next=F.reconcile(state(),id,Number(f.amount),f.date,f.note);
+                +amountInput('amount','Saldo confirmado',E.accountBalance(s,id),true)+dateInput('date','Fecha del saldo',d)+note('note','Observación')+note('reference','Comprobante opcional'),
+                async f=>{const next=F.reconcile(state(),id,Number(f.amount),f.date,f.note,f.reference);
                     const delta=next.accounts.find(a=>a.id===id).reconciliation.difference;
                     if(delta&&!confirm('Se registrará un ajuste por '+M(delta)+'. ¿Confirmás?'))return false;
                     await commit(next); return true;});
@@ -370,7 +375,7 @@ export function createWorkspaceUI(ctx) {
                 open('Registrar pago histórico','<p>Usá este registro solo si el pago ya está reflejado en los saldos de apertura. Se reduce el pendiente sin tocar el saldo bancario.</p>'
                     +dateInput('date','Fecha real',s.metadata.cutoffDate)+amountInput('amount','Importe',o.remaining,true)
                     +opt('method','Medio',[['cash','Efectivo'],['debit','Débito'],['transfer','Transferencia'],['credit','Crédito'],['other','Otro']])
-                    +opt('account','Cuenta',accountOptions())+opt('card','Tarjeta',cardOptions())+note('note','Observación'),
+                    +opt('account','Cuenta',accountOptions())+opt('card','Tarjeta',cardOptions())+note('note','Observación')+note('reference','Comprobante opcional'),
                     async f=>{await commit(F.historicalPayment(state(),getOb(id),{date:f.date,amount:Number(f.amount),
                         paymentMethod:f.method,accountId:f.account||undefined,cardId:f.card||undefined,description:f.note||o.name}));return true;});
             }
@@ -455,13 +460,15 @@ export function createWorkspaceUI(ctx) {
         const obligations=[['','Sin vínculo'],...book.obligations.map(o=>[o.id,o.name])];
         open(old?'Editar objetivo':'Nuevo objetivo',fld('name','Nombre','text',old?.name||'','required')
             + amountInput('amount','Importe objetivo',old?.amount)+dateInput('date','Fecha objetivo',old?.targetDate)
+            + amountInput('ideal','Importe ideal',old?.idealAmount)+amountInput('max','Máximo',old?.maxAmount)
+            +opt('private','Visibilidad',[['no','Compartible'],['yes','Privado']],old?.private?'yes':'no')
             + opt('icon','Icono',Object.entries(iconNames),old?.icon||'goal')
             + opt('status','Estado',asOptions(goalStates),old?.status||'pending')
             + opt('ob','Obligación asociada',obligations,old?.obligationId),f=>update(next=>{
             const goal=old?next.goals.find(g=>g.id===old.id):{id:E.uid()};
             if(!old)next.goals.push(goal);
             Object.assign(goal,{name:f.name,amount:f.amount===''?null:Number(f.amount),targetDate:f.date||null,
-                icon:f.icon,status:f.status,obligationId:f.ob||null});
+                idealAmount:f.ideal===''?null:+f.ideal,maxAmount:f.max===''?null:+f.max,private:f.private==='yes',icon:f.icon,status:f.status,obligationId:f.ob||null});
         }));
     }
 
@@ -531,6 +538,11 @@ export function createWorkspaceUI(ctx) {
         if (!loan) throw Error('Préstamo inexistente');
         open('Actualizar préstamo',row('Estado',status(loan.status||'active'))
             +amountInput('principal','Capital pendiente informado',loan.outstandingPrincipal)
+            +amountInput('payment','Cuota habitual',loan.monthlyPayment??loan.installmentAmount)
+            +fld('rate','Tasa anual nominal (%)','number',loan.rateTan??'','step="any" min="0"')
+            +amountInput('fees','Cargos mensuales conocidos',loan.monthlyFees)
+            +opt('collection','Forma de cobro',[['regular','Pago por cuenta'],['salary_withheld_at_credit','Retención al acreditar salario']],loan.collectionMode)
+            +opt('source','Fuente salarial',[['','Por definir'],...state().incomes.fixed.map(i=>[i.id,i.name])],loan.salarySourceId)
             +note('note','Nota de actualización',loan.principalNote)
             +`<details><summary>Cronograma registrado</summary>${(Array.isArray(loan.paymentSchedule)?loan.paymentSchedule:[]).map(x=>
                 row(D(x.dueDate||x.date)||'Fecha por confirmar',M(x.amount??x.installmentAmount??0),
@@ -541,7 +553,7 @@ export function createWorkspaceUI(ctx) {
             f=>update(next=>{
                 const target=next.loans.find(l=>l.id===loan.id);
                 target.principalHistory=[...(target.principalHistory||[]),{date:day(),previous:target.outstandingPrincipal??null}];
-                Object.assign(target,{outstandingPrincipal:f.principal===''?null:Number(f.principal),principalNote:f.note});
+                Object.assign(target,{outstandingPrincipal:f.principal===''?null:Number(f.principal),principalNote:f.note,monthlyPayment:f.payment===''?null:+f.payment,rateTan:f.rate===''?null:+f.rate,monthlyFees:f.fees===''?null:+f.fees,collectionMode:f.collection,salarySourceId:f.source||null});
             }));
     }
 

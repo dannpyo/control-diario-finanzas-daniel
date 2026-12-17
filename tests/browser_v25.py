@@ -1,0 +1,111 @@
+"""Fictional V2.4 to V2.5 upgrade, local A4 export and mobile planning."""
+import argparse
+import json
+import shutil
+import subprocess
+import tempfile
+from functools import partial
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import expect, sync_playwright
+from browser_smoke import ROOT, balance, click, submit, upload, wait_for
+from browser_v24 import UpgradeHandler, asset_list, check_layout
+from browser_wallet import finance_export, private_export
+
+BASELINE = "38920ea"
+
+
+def run(browser,url,site,output):
+    ctx=browser.new_context(viewport={"width":360,"height":800},has_touch=True,is_mobile=True)
+    page=ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    page.on("dialog",lambda dialog:dialog.accept())
+    page.goto(url)
+    wait_for(page,"navigator.serviceWorker.controller !== null")
+    today=page.evaluate("new Intl.DateTimeFormat('en-CA',{timeZone:'America/Asuncion'}).format(new Date())")
+    book=json.loads((ROOT/"demo.json").read_text())
+    book["metadata"]["cutoffDate"]=today
+    book["accounts"].append({"id":"caja","name":"Caja ficticia","openingBalance":88000,"favorite":True})
+    book["accounts"][0]["favorite"]=True
+    book["transactions"]=[{"id":"compra","amount":4000,"type":"expense","accountId":"demo","date":today,"category":"Alimentación"},
+                          {"id":"anterior","type":"expense","amount":3000,"cardId":"fiction-card","cardAction":"purchase",
+                           "affectsBalance":False,"reconciliationOnly":True,"cardCycle":today[:7],"date":today,"cardDueDate":today}]
+    book["incomes"]["scheduled"]=[{"id":"turnos","name":"Turnos ficticios","amount":20000,"date":today}]
+    book["goals"]=[{"id":"res","name":"Objetivo reservado ficticio","private":True,"amount":55555}]
+    book["planning"]={"version":1,"unknownExtension":{"preserve":True}}
+    upload(page,"#import",book)
+    balance(page,1084000)
+    before=finance_export(page)
+    catalog=private_export(page)
+    for name in asset_list():
+        shutil.copy(ROOT/name,site/name)
+    page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':13'))&&!keys.some(k=>k.endsWith(':12')))")
+    ctx.set_offline(True)
+    page.reload()
+    balance(page,1084000)
+    after=finance_export(page)
+    adjusted=after["transactions"][1]
+    assert adjusted["cardAction"]=="ledger_adjustment" and adjusted["originalCardAction"]=="purchase"
+    adjusted["cardAction"]=adjusted.pop("originalCardAction")
+    assert before==after and private_export(page)==catalog
+    click(page,"tab","Más")
+    click(page,"expected")
+    click(page,"plan-income","turnos")
+    page.locator("#f-invoice").fill("18000")
+    submit(page)
+    expect(page.locator("main")).to_contain_text("18.000")
+    click(page,"tab","Inicio")
+    balance(page,1084000)
+    for width in (320,390,1280):
+        page.set_viewport_size({"width":width,"height":850})
+        check_layout(page,"Inicio",width)
+    page.set_viewport_size({"width":390,"height":850})
+    if output:
+        page.screenshot(path=output/"inicio-movil.png")
+    click(page,"tab","Planificación")
+    check_layout(page,"Planificación",390)
+    if output:
+        page.screenshot(path=output/"planificacion.png")
+    click(page,"plan-months")
+    expect(page.locator("#modal")).to_contain_text("Saldos mensuales")
+    submit(page)
+    click(page,"tab","Más")
+    click(page,"tab","Informes")
+    click(page,"report-config")
+    submit(page)
+    expect(page.locator("#report-preview")).not_to_contain_text("Objetivo reservado")
+    with page.expect_download() as pending:
+        click(page,"report-pdf")
+    pdf=Path(pending.value.path())
+    assert pdf.read_bytes().startswith(b"%PDF")
+    if output:
+        shutil.copy(pdf,output/"informe-ficticio.pdf")
+    assert not errors,errors
+    ctx.close()
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--output",type=Path)
+    args=parser.parse_args()
+    if args.output:
+        args.output.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder,sync_playwright() as driver:
+        root=Path(folder)
+        site=root/"control-diario-finanzas-daniel"
+        site.mkdir()
+        for name in asset_list(BASELINE):
+            (site/name).write_bytes(subprocess.check_output(["git","show",f"{BASELINE}:{name}"],cwd=ROOT))
+        with ThreadingHTTPServer(("127.0.0.1",0),partial(UpgradeHandler,directory=root)) as server:
+            Thread(target=server.serve_forever,daemon=True).start()
+            browser=driver.chromium.launch(executable_path=shutil.which("chromium"))
+            try:
+                run(browser,f"http://127.0.0.1:{server.server_port}/{site.name}/",site,args.output)
+            finally:
+                browser.close()
+                server.shutdown()
+    print("V2.5: saldo y catálogo conservados, factura mensual, planificación y PDF offline verificados.")

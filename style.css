@@ -388,3 +388,21 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
     .promo-category {padding-inline:4px;gap:4px}
     .promo-category-icon {width:21px;height:21px}
 }
+@media (max-width:640px) {
+  .account-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .account-grid .account-face {min-height:88px;min-width:0;padding:9px;gap:4px;display:flex;flex-direction:column;align-items:flex-start}
+  .account-grid .account-balance {font-size:clamp(.76rem,3.55vw,1.05rem);overflow-wrap:anywhere;white-space:normal}
+  .account-grid .account-alias,.account-grid .account-brand,.account-grid .account-caption {font-size:.78em;overflow-wrap:anywhere}
+  .account-grid .account-type,.account-grid .account-caption:last-child {display:none}
+  .account-grid .account-panel-actions {flex-wrap:wrap}
+  .account-grid .account-panel-actions button {min-height:44px;max-width:100%}
+}
+@media print {
+  body:has(#report-preview) :is(header,nav,dialog,.actions,#app > :not(:has(#report-preview))) {display:none!important}
+  body:has(#report-preview) #app {padding:0}
+  #report-preview section {break-inside:avoid}
+  @page {size:A4;margin:16mm}
+}
+.budget-ok progress {accent-color:#15805f}
+.budget-warn progress {accent-color:#a26209}
+.budget-over progress {accent-color:#c33333}
