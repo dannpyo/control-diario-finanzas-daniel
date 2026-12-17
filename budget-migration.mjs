@@ -1,5 +1,5 @@
 import * as E from './engine.mjs';
-import {budgetKey,budgetTransaction,budgetType,isDaily} from './budget-policy.mjs';
+import {budgetKey,budgetTransaction,budgetType,isDaily,dailyPostings} from './budget-policy.mjs';
 
 const amount=value=>Number.isSafeInteger(value)&&value>=0;
 const month=value=>typeof value==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value);
@@ -42,12 +42,14 @@ export function freezeBudgetBaseline(book,b,{source=b,asOf=b.remainingPlanAsOf,m
 export function migrateBudgets(book){
     const plan=book.planning;
     const legacy=plan?.decemberRemaining;
-    if(legacy&&typeof legacy==='object'&&!plan.remainingBudgetMigrationV251){
+    const legacyPeriod=legacy?.period||legacy?.month||dateOf(legacy?.asOf||plan?.asOf||legacy?.cutoffDate||book.metadata.cutoffDate)?.slice(0,7);
+    const missingJoint=amount(legacy?.dailyIdeal)&&!plan?.dailyBudgets?.[legacyPeriod];
+    if(legacy&&typeof legacy==='object'&&(!plan.remainingBudgetMigrationV251||missingJoint)){
         const {period,month:periodMonth,asOf,cutoffDate,budgets,categories,remainingByCategory,items,allocations,
             dailyIdeal,dailyMax,holidayIdeal,holidayMax,...entries}=legacy;
         const effective=dateOf(asOf||plan.asOf||cutoffDate||book.metadata.cutoffDate);
         const periodFallback=period||periodMonth||effective?.slice(0,7);
-        const rows=list(budgets||categories||remainingByCategory||items||allocations||entries);
+        const rows=plan.remainingBudgetMigrationV251?[]:list(budgets||categories||remainingByCategory||items||allocations||entries);
         let aggregated=book.budgets.find(b=>b.period===periodFallback&&!b.archived&&
             (['daily','cotidiano','gastos cotidianos'].some(key=>matches(b,key))||Array.isArray(b.componentCategories)));
         if(aggregated)aggregated.spendingClass??='daily';
@@ -91,7 +93,7 @@ export function migrateBudgets(book){
                 Object.assign(target,freezeBudgetBaseline(book,target,{source,asOf:sourceDate}));
             }
         }
-        if(aggregated){
+        if(aggregated&&!plan.remainingBudgetMigrationV251){
             // Parts that existed before migration keep their IDs and remain visible as details.
             for(const b of book.budgets.filter(b=>b.period===periodFallback&&b!==aggregated&&b.id.startsWith('legacy-remaining:')&&!b.componentOf&&isDaily(b))){
                 const key=b.category||b.name;
@@ -121,7 +123,7 @@ export function migrateBudgets(book){
                 plan.dailyBudgets[periodFallback]=joint;
             }
         }
-        if(month(periodFallback)&&day(effective)&&amount(holidayIdeal)&&amount(holidayMax??holidayIdeal)&&(holidayMax??holidayIdeal)>=holidayIdeal){
+        if(!plan.remainingBudgetMigrationV251&&month(periodFallback)&&day(effective)&&amount(holidayIdeal)&&amount(holidayMax??holidayIdeal)&&(holidayMax??holidayIdeal)>=holidayIdeal){
             const original=book.budgets.find(b=>b.period===periodFallback&&['holiday','navidad','fiestas'].some(key=>matches(b,key)));
             const holiday=original||{id:'legacy-remaining:'+periodFallback+':holiday',name:'Fiestas',period:periodFallback,amount:0,spent:0,protected:true};
             if(!original)book.budgets.push(holiday);
@@ -132,9 +134,39 @@ export function migrateBudgets(book){
         }
         plan.remainingBudgetMigrationV251=true;
     }
+    migrateJointBaselines(book);
     for(const b of book.budgets){
         if(b.remainingPlanAsOf&&b.remainingIdeal!=null&&!amount(b.spentAtPlan)){
             Object.assign(b,freezeBudgetBaseline(book,b,{source:b}));
         }
+    }
+}
+
+function migrateJointBaselines(book){
+    const planning=book.planning;
+    for(const [period,plan] of Object.entries(planning?.dailyBudgets||{})){
+        if(!plan?.remaining||plan.baselineVersion===2)continue;
+        const legacy=planning.decemberRemaining;
+        const source=legacy&&(legacy.period||legacy.month||dateOf(legacy.asOf||planning.asOf))?.slice(0,7)===period?legacy:null;
+        const moment=[plan.createdAt,plan.plannedAt,source?.plannedAt,source?.asOf,planning.asOf]
+            .find(value=>typeof value==='string'&&value.includes('T')&&dateOf(value)===plan.asOf&&Number.isFinite(Date.parse(value)));
+        const budgets=day(plan.asOf)?E.budgetView(book,plan.asOf):[];
+        const available=day(plan.asOf)?dailyPostings(book,budgets,plan.asOf,plan):[];
+        const ids=plan.includedMovementIds;
+        const fromIds=Array.isArray(ids)&&new Set(ids).size===ids.length?ids.map(id=>available.find(t=>t.id===id)):null;
+        const at=moment?Date.parse(moment):null;
+        const unchanged=t=>!t.edits?.length||at!=null&&t.edits.every(e=>Date.parse(e.at)<=at);
+        const within=t=>at==null||!t.createdAt||Number.isFinite(Date.parse(t.createdAt))&&Date.parse(t.createdAt)<=at;
+        const opening=budgets.filter(b=>isDaily(b)&&(!Array.isArray(plan.budgetIds)||plan.budgetIds.includes(b.id))).reduce((n,b)=>n+(b.spent||0),0);
+        const exactIds=fromIds?.every(t=>t&&unchanged(t)&&within(t))&&amount(plan.spentAtPlan)
+            &&fromIds.reduce((n,t)=>n+t.amount,opening)===plan.spentAtPlan;
+        // With no recorded selection, only a complete timestamp record can identify the original postings.
+        const byTime=at!=null&&available.every(t=>Number.isFinite(Date.parse(t.createdAt))&&unchanged(t))?available.filter(within):null;
+        const exactTime=byTime&&(!amount(plan.spentAtPlan)||byTime.reduce((n,t)=>n+t.amount,opening)===plan.spentAtPlan);
+        const known=!plan.baselineReview&&(exactIds?fromIds:exactTime?byTime:null);
+        plan.baselineVersion=2;
+        plan.createdAt=moment?new Date(moment).toISOString():null;
+        plan.baselineMovements=(known||[]).map(t=>({id:t.id,amount:t.amount}));
+        plan.baselineReview=!known;
     }
 }

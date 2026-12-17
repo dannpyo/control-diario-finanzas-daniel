@@ -40,3 +40,35 @@ export function dailyPlan(book,date){
     if(!plan||plan.asOf&&plan.asOf>date||![plan.ideal,plan.max].every(n=>Number.isSafeInteger(n)&&n>=0)||plan.max<plan.ideal)return null;
     return plan;
 }
+
+// Each eligible posting has one owner, including legacy components of an aggregate.
+export function dailyOwner(book,budgets,t){
+    if(!everydayExpense(t))return null;
+    const daily=budgets.filter(isDaily);
+    if(t.budgetId)return daily.find(b=>budgetTransaction(book,b,t))||null;
+    if(!t.category)return null;
+    const explicitlyExcluded=budgets.some(b=>!isDaily(b)&&budgetKey(b.category||b.name)===budgetKey(t.category));
+    const matches=daily.filter(b=>budgetTransaction(book,b,t));
+    return !explicitlyExcluded&&matches.length===1?matches[0]:null;
+}
+
+export function dailyPostings(book,budgets,date,plan){
+    const month=date.slice(0,7);
+    return book.transactions.filter(t=>{
+        if(t.date?.slice(0,7)!==month||t.date>date)return false;
+        const owner=dailyOwner(book,budgets,t);
+        return owner&&(!Array.isArray(plan?.budgetIds)||plan.budgetIds.includes(owner.id));
+    });
+}
+
+export function jointBudgetBalance(book,budgets,date,plan=dailyPlan(book,date)){
+    if(!plan)return null;
+    const postings=dailyPostings(book,budgets,date,plan);
+    const posted=postings.reduce((sum,t)=>sum+t.amount,0);
+    const historical=plan.remaining?0:budgets.filter(b=>isDaily(b)&&(!Array.isArray(plan.budgetIds)||plan.budgetIds.includes(b.id)))
+        .reduce((sum,b)=>sum+(b.spent||0),0);
+    const captured=plan.remaining?(plan.baselineMovements||[]).reduce((sum,t)=>sum+t.amount,0):0;
+    // A correction to a captured posting affects the remaining amount only by its net change.
+    const consumed=posted+historical-captured;
+    return {plan,postings,consumed,ideal:plan.ideal-consumed,max:plan.max-consumed,review:!!plan.baselineReview};
+}

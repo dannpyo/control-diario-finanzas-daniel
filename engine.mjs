@@ -1,4 +1,4 @@
-import {budgetTransaction,isDaily,dailyPlan} from './budget-policy.mjs';
+import {budgetTransaction,isDaily,dailyPlan,jointBudgetBalance} from './budget-policy.mjs';
 import * as C from './cards.mjs';
 export {cardLedger,cardMetrics,cycle,purchaseWarnings,promotionQuote,minimumStatus,statementRemaining,alerts as cardAlerts} from './cards.mjs';
 export const money=n=>new Intl.NumberFormat('es-PY',{maximumFractionDigits:0}).format(n)+' ₲';
@@ -296,19 +296,20 @@ function coverWithReserves(s,entries,reserves){
     return {held,covered};
 }
 
-function capDailyProvisions(s,d,entries,budgets,level='ideal'){
-    const plan=dailyPlan(s,d);
-    if(!plan)return entries;
-    const daily=budgets.filter(isDaily), ids=new Set(daily.map(b=>b.id));
-    const posted=daily.reduce((n,b)=>n+spent(s,b),0);
-    const cap=Math.max(0,plan[level]+(plan.remaining?plan.spentAtPlan||0:0)-posted);
-    let remaining=cap;
-    return entries.map(row=>{
-        if(!ids.has(row.targetId))return row;
+function dailyProvisions(s,d,entries,budgets){
+    const joint=jointBudgetBalance(s,budgets,d);
+    if(!joint)return entries;
+    const daily=budgets.filter(isDaily);
+    const included=new Set(daily.filter(b=>!Array.isArray(joint.plan.budgetIds)||joint.plan.budgetIds.includes(b.id)).map(b=>b.id));
+    let remaining=Math.max(0,joint.review?joint.plan.ideal:joint.ideal);
+    const planned=entries.filter(p=>!included.has(p.targetId));
+    for(const row of entries.filter(p=>included.has(p.targetId))){
         const amount=Math.min(row.amount,remaining);
         remaining-=amount;
-        return {...row,amount};
-    });
+        planned.push({...row,amount,daily:true});
+    }
+    planned.push({targetId:'daily-joint:'+d.slice(0,7),amount:remaining,daily:true});
+    return planned;
 }
 
 export function cardFundingPlans(s,d,{scenario='base'}={}){
@@ -364,9 +365,9 @@ export function overview(s,d=today(),{horizon}={}){
     const openingEarly=plannedDebts.filter(p=>p.opening&&p.due&&p.due<=h&&!essentials.some(o=>o.id===p.id));
     const commitments=[...essentials,...goals].reduce((n,o)=>n+o.remaining,0)+openingEarly.reduce((n,p)=>n+p.amount,0);
     const budgets=bs.filter(b=>b.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd));
-    const provisions=capDailyProvisions(s,d,budgets.map(b=>({targetId:b.id,amount:Math.max(0,budgetLeft(s,b)-essentials.filter(o=>o.budgetId===b.id).reduce((n,o)=>n+o.remaining,0))})),budgets);
+    const provisions=dailyProvisions(s,d,budgets.map(b=>({targetId:b.id,amount:Math.max(0,budgetLeft(s,b)-essentials.filter(o=>o.budgetId===b.id).reduce((n,o)=>n+o.remaining,0))})),bs);
     const budgetReserve=provisions.reduce((n,b)=>n+b.amount,0);
-    const dailyBudgetReserve=provisions.filter(p=>budgets.some(b=>b.id===p.targetId&&isDaily(b))).reduce((n,b)=>n+b.amount,0);
+    const dailyBudgetReserve=provisions.filter(p=>p.daily||(!dailyPlan(s,d)&&budgets.some(b=>b.id===p.targetId&&isDaily(b)))).reduce((n,b)=>n+b.amount,0);
     const coverage=[...provisions,...essentials.flatMap(o=>o.allocations?.length?o.allocations:
         [{...o,targetId:o.id,amount:o.remaining}]),...goals.map(o=>({...o,amount:o.remaining})),...openingEarly.map(p=>({targetId:p.id,amount:p.amount}))];
     const reserves=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:'));
@@ -591,17 +592,19 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
     for(let month=d.slice(0,7);month<=end.slice(0,7);month=nextMonth(month)){
         const date=month===d.slice(0,7)?d:monthDate(month,1);
         const monthBudgets=budgetView(s,date);
-        const limits=new Map(capDailyProvisions(s,date,monthBudgets.map(b=>({targetId:b.id,
-            amount:Math.max(0,(maximum?b.maxAmount:b.oneOff||b.remainingPlanAsOf?b.amount:b.monthlyAmount??b.amount)-spent(s,b))})),
-            monthBudgets,maximum?'max':'ideal').map(x=>[x.targetId,x.amount]));
+        const planDate=s.planning?.dailyBudgets?.[month]?.asOf;
+        const effective=planDate&&planDate>date?planDate:date;
+        const joint=jointBudgetBalance(s,monthBudgets,effective);
+        if(joint)post(outflows,effective,Math.max(0,joint.review?joint.plan[maximum?'max':'ideal']:joint[maximum?'max':'ideal']));
         for(const b of monthBudgets){
+            if(joint&&isDaily(b)&&(!Array.isArray(joint.plan.budgetIds)||joint.plan.budgetIds.includes(b.id)))continue;
             const spentAmount=spent(s,b);
             const linked=obligationsDue.filter(o=>o.budgetId===b.id&&o.dueDate.slice(0,7)===month)
                 .reduce((n,o)=>n+(covered.get(o.id)||0),0);
             const immediate=maximum?b.maxAmount:b.amount;
             const full=maximum?b.maxAmount:b.oneOff||b.remainingPlanAsOf?b.amount:b.monthlyAmount??b.amount;
-            const remaining=Math.max(0,Math.min(full-spentAmount,limits.get(b.id))-linked);
-            const now=Math.max(0,Math.min(immediate-spentAmount,limits.get(b.id))-linked);
+            const remaining=Math.max(0,full-spentAmount-linked);
+            const now=Math.max(0,immediate-spentAmount-linked);
             if(b.reserveAtEnd)post(outflows,b.protectUntil&&b.protectUntil>date?b.protectUntil:date,remaining);
             else{
                 post(outflows,date,now);
@@ -628,4 +631,16 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
         cash+=plus-minus;
         return {date,plus,minus,cash};
     });
+}
+
+// Derived values on the private backup help review the plan. Balances are always recomputed from the postings.
+export function syncDailyPlanConsumption(book,through=today()){
+    for(const [month,plan] of Object.entries(book.planning?.dailyBudgets||{})){
+        if(!plan||plan.baselineVersion!==2)continue;
+        const date=through.slice(0,7)===month?through:monthDate(month,31);
+        const result=month<=through.slice(0,7)?jointBudgetBalance(book,budgetView(book,date),date,plan):null;
+        plan.consumedAfterPlan=result&&!plan.baselineReview?result.consumed:null;
+
+    }
+    return book;
 }

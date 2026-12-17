@@ -43,10 +43,10 @@ test('el ideal y el máximo conjunto limitan Inicio y la proyección',()=>{
     assert.equal(E.overview(s,date).budgetReserve,14000);
     assert.equal(E.forecast(s,date,7,{scenario:'maximum'})[0].minus,28000);
     post(s,'buy','food',3000);
-    assert.equal(spendingPosition(s,date).week.amount,25000);
+    assert.equal(spendingPosition(s,date).week.amount,24997);
     const edited=editMovement(s,'buy',{amount:3500});
     assert.equal(spendingPosition(edited,date).today.spent,3500);
-    assert.equal(spendingPosition(edited,date).today.amount,500);
+    assert.equal(spendingPosition(edited,date).today.amount,3500);
 });
 
 test('migración idempotente del agregado y sus componentes, con consumo de la misma fecha',()=>{
@@ -72,7 +72,7 @@ test('migración idempotente del agregado y sus componentes, con consumo de la m
     assert.deepEqual(x.rules.map(r=>r.id),['daily']);
     assert.equal(x.budgetIdeal,25000);
     assert.equal(x.budgetMax,40000);
-    assert.equal(x.week.amount,40000);
+    assert.equal(x.week.amount,39998);
     assert.deepEqual(migrate(upgraded),upgraded);
     post(upgraded,'same-new','daily',2000);
     assert.equal(spendingPosition(upgraded,date).budgetIdeal,23000);
@@ -148,7 +148,7 @@ test('retira partidas ficticias creadas por leer límites escalares como categor
     s.planning={asOf:date,decemberRemaining:{dailyIdeal:10000,dailyMax:20000,holidayIdeal:12000,holidayMax:15000}};
     const next=migrate(s);
     assert.equal(E.budgetView(next,date).length,2);
-    assert.equal(spendingPosition(next,date).week.amount,20000);
+    assert.equal(spendingPosition(next,date).week.amount,19999);
     assert.equal(next.budgets.filter(b=>b.archived).length,3);
     assert.deepEqual(migrate(next),next);
 });

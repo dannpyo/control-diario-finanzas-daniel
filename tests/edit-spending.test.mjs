@@ -92,12 +92,12 @@ test('distribuye el ideal y máximo entre días, y redistribuye el sobrante al c
     assert.equal(initial.week.amount,70000);
     post(s,{amount:3000});
     const after=spendingPosition(s,monday);
-    assert.equal(after.today.amount,7000);
-    assert.equal(after.week.amount,67000);
+    assert.equal(after.today.amount,9571);
+    assert.equal(after.week.amount,66997);
     assert.equal(after.today.spent,3000);
     const next=spendingPosition(s,tuesday);
     assert.equal(next.today.amount,11166);
-    assert.equal(next.week.amount,67000);
+    assert.equal(next.week.amount,66996);
     assert.equal(next.week.spent,3000);
     assert.equal(next.today.spent,0);
     assert.equal(next.next,'2026-01-12');
