@@ -136,9 +136,19 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                 }));
         }
         if(a==='plan-source'){
-            open('Fuente recurrente',fld('name','Fuente o vínculo','text','','required')+amount('amount','Importe por cobro','',true)
-                +fld('day','Día del mes','number',1,'min="1" max="31" required')+select('account','Destino por defecto',[['','Sin asignar'],...accounts()]),f=>update(n=>{
-                    n.incomes.fixed.push({id:E.uid(),name:f.name,payouts:[{day:Number(f.day),amount:Number(f.amount)}],accountId:f.account||null});}));
+            const previous=s.incomes.fixed.find(i=>i.id===id);
+            const payouts=previous?.payouts?.length?previous.payouts:[{day:1,amount:0}];
+            open('Fuente recurrente',fld('name','Fuente o vínculo','text',previous?.name||'','required')
+                +fld('institution','Institución salarial (para retenciones de grupo)','text',previous?.institution||previous?.salaryIncomeInstitution||'')
+                +select('account','Destino por defecto',[['','Sin asignar'],...accounts()],s.incomes.defaultAccountTargets?.[id]??previous?.accountId)
+                +payouts.map((p,index)=>fld('day'+index,'Día de cobro '+(index+1),'number',p.day,'min="1" max="31" required')
+                    +amount('amount'+index,'Importe por cobro '+(index+1),p.amount,true)).join(''),f=>update(n=>{
+                    const source=previous?n.incomes.fixed.find(i=>i.id===id):{id:E.uid()};
+                    Object.assign(source,{name:f.name.trim(),institution:f.institution.trim()||null,accountId:f.account||null,
+                        payouts:payouts.map((p,index)=>({...p,day:+f['day'+index],amount:+f['amount'+index]}))});
+                    if(!previous)n.incomes.fixed.push(source);
+                    (n.incomes.defaultAccountTargets??={})[source.id]=f.account||null;
+                }));
         }
         if(a==='plan-income'){
             const i=E.incomes(s,d,E.addDays(d,366),{includePending:true,includeSettled:true}).find(x=>x.id===id);
@@ -149,7 +159,7 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                 +select('account','Destino este mes',[['','Predeterminado'],...accounts()],i.accountId)
                 +(i.sourceId?select('defaultAccount','Destino habitual de la fuente',[['','Sin cambio'],...accounts()]):'')
                 +fld('note','Nota','text',i.note||''),f=>update(n=>{
-                    const old=n.incomes.scheduled.find(x=>x.id===id),entry={...old,id,sourceId:i.sourceId,occurrenceMonth:i.occurrenceMonth,
+                    const old=n.incomes.scheduled.find(x=>x.id===id),entry={...old,id,sourceId:i.sourceId,canonicalIncomeId:i.canonicalId===id?undefined:i.canonicalId,occurrenceMonth:i.occurrenceMonth,
                         payoutId:i.payoutId,name:i.name,amount:Number(f.amount),invoicedAmount:opt(f.invoice),date:f.date||null,status:f.status,note:f.note};
                     if(old)Object.assign(old,entry);else n.incomes.scheduled.push(entry);
                     if(f.account)entry.accountId=f.account;
@@ -162,13 +172,13 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
             const v=s.incomes.variableRecurring||{};
             open('Guardias y feriados',amount('shifts','Turnos normales',v.shifts)+amount('weekends','Turnos de fin de semana',v.weekends)
                 +amount('hours','Horas por turno',v.hours)+amount('normal','Tarifa horaria normal',v.normalRate)+amount('weekend','Tarifa horaria de fin de semana',v.weekendRate)
-                +amount('floor','Escenario conservador',v.floorEstimate)+select('account','Destino habitual',[['','Sin asignar'],...accounts()],v.accountId)
+                +amount('floor','Escenario conservador',v.floorEstimate)+amount('usual','Escenario habitual (opcional)',v.targetEstimate??v.target)+amount('custom','Escenario personalizado',v.customEstimate)+select('account','Destino habitual',[['','Sin asignar'],...accounts()],v.accountId)
                 +fld('holidays','Feriados (AAAA-MM-DD separados por coma)','text',(s.planning?.holidays||[]).join(', ')),f=>update(n=>{
                     n.planning.holidays=f.holidays.split(',').map(x=>x.trim()).filter(Boolean);
                     const target=(Number(f.shifts)*Number(f.normal)+Number(f.weekends)*Number(f.weekend))*Number(f.hours);
                     if(!Number.isSafeInteger(target))throw Error('Estimación de turnos inválida');
                     n.incomes.variableRecurring={...v,shifts:+f.shifts,weekends:+f.weekends,hours:+f.hours,normalRate:+f.normal,weekendRate:+f.weekend,
-                        targetEstimate:target,floorEstimate:+f.floor,accountId:f.account||null};
+                        targetEstimate:f.usual===''?target:+f.usual,customEstimate:opt(f.custom),floorEstimate:+f.floor,accountId:f.account||null};
                 }));
         }
         if(a==='plan-saving'){
@@ -191,7 +201,7 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                     n.planning.psychology={...(Array.isArray(n.planning.psychology)?{}:n.planning.psychology),visits:[...visits.filter(x=>x.id!==id),visit]};
                 }));
         }
-        if(a==='plan-scenario')open('Escenario de simulación',select('scenario','Escenario',[['base','Base'],['plan','Fechas planificadas'],['conservative','Conservador'],['optimistic','Optimista'],['maximum','Gasto máximo']],scenarios.scenario)
+        if(a==='plan-scenario')open('Escenario de simulación',select('scenario','Escenario',[['base','Base'],['plan','Fechas planificadas'],['conservative','Conservador'],['optimistic','Optimista'],['custom','Personalizado'],['maximum','Gasto máximo']],scenarios.scenario)
             +select('months','Meses',[[12,'12'],[24,'24'],[36,'36']],scenarios.months)+select('method','Estrategia',[['avalanche','Avalancha'],['snowball','Bola de nieve']],scenarios.method)
             +amount('extra','Amortización extraordinaria mensual',scenarios.extra),async f=>{scenarios={...f,months:+f.months,extra:+f.extra};render();return true;});
         if(a==='plan-accounts'){

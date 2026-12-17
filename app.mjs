@@ -212,13 +212,65 @@ function incomeDestination(income) {
     return account?`${F.accountLabel(account)}${account.archived?' · archivada':''}`:'Sin cuenta asignada';
 }
 
+const incomeStatus={estimated:'Estimado',invoiced:'Facturado',partial:'Parcialmente cobrado',received:'Cobrado',cancelled:'Cancelado',review:'Requiere conciliación'};
+let incomeFilter='all';
+function incomeRows(){
+    return E.incomes(s,d,E.addDays(d,90),{includePending:true,includeSettled:true})
+        .filter(i=>!i.date||i.date>=d.slice(0,7)+'-01'||i.remaining||i.review);
+}
 function expectedIncomeView() {
-    const list=E.incomes(s,d,E.addDays(d,62),{includePending:true,includeSettled:true}).filter(i=>i.date>=d.slice(0,7)+'-01'||i.remaining);
+    const rows=incomeRows(), list=rows.filter(i=>incomeFilter==='all'||incomeFilter==='pending'&&i.remaining>0&&i.state!=='review'||i.state===incomeFilter);
+    const sources=s.incomes.fixed.map(i=>row(i.name,'',i.institution)+btn('Editar fuente','plan-source',i.id)).join('');
+    const filters=[['all','Todos'],['pending','Pendientes'],['received','Cobrados'],['cancelled','Cancelados'],['review','Revisar']];
     return card('Ingresos previstos',btn('Nuevo ingreso previsto','newincome','','primary')
         +btn('Configurar guardias','plan-guards')+btn('Nueva fuente','plan-source')
-        +(list.length?list.map(i=>row(i.name,M(i.remaining),`${D(i.date)||'Sin fecha prevista'} · ${incomeDestination(i)} · Facturado ${i.invoicedAmount==null?'pendiente':M(i.invoicedAmount)} · Cobrado ${M(i.collected)} · ${({partial:'Parcial',received:'Recibido',invoiced:'Facturado pendiente',cancelled:'Cancelado'})[i.state]||'Estimado'}`)
-            +btn('Editar este mes','plan-income',i.id)+`<div class="actions">${i.remaining?btn('Confirmar cobro','receive',i.id):''}
-                ${btn('Cambiar destino','income-target',i.id)}</div>`).join(''):'<p>Sin cobros pendientes.</p>'));
+        +'<div class="chips">'+filters.map(([id,label])=>btn(label,'income-filter',id,incomeFilter===id?'selected':'')).join('')+'</div>'
+        +(rows.some(i=>i.review)?'<p class="bad">Hay previsiones por conciliar. La proyección mantiene esas partidas pendientes de revisión.</p>':'')
+        +(list.length?list.map(i=>row(i.name,M(i.remaining),[D(i.date)||'Sin fecha prevista',incomeStatus[i.state],incomeDestination(i),
+            'Estimado '+M(i.estimatedAmount),i.invoicedAmount!=null?'Facturado '+M(i.invoicedAmount):null,'Cobrado '+M(i.collected),i.review].filter(Boolean).join(' · '))
+            +'<div class="actions">'+btn('Editar este mes','plan-income',i.id)
+            +(i.review?btn('Conciliar previsión','income-review',i.id):'')
+            +(i.remaining&&!i.review?btn('Confirmar cobro','receive',i.id)+btn('Cambiar destino','income-target',i.id):'')
+            +(!['cancelled','review'].includes(i.state)?btn('Vincular ingreso registrado','income-link',i.id):'')
+            +'</div>').join(''):'<p>Sin ingresos para este filtro.</p>')
+        +(sources?'<details><summary>Fuentes recurrentes</summary>'+sources+'</details>':''));
+}
+
+function reconcileIncome(action,id){
+    const rows=incomeRows(), i=rows.find(r=>r.id===id);
+    if(!i)throw Error('Ingreso previsto no disponible');
+    if(action==='income-link'){
+        const candidates=s.transactions.filter(t=>t.type==='income'&&!t.incomeId&&!t.voided&&!t.historical&&!t.adjustment
+            &&!t.reconciliationOnly&&t.affectsBalance!==false&&t.cardAction!=='refund'&&t.promoAction!=='refund');
+        if(!candidates.length)throw Error('No hay ingresos reales sin vincular');
+        open('Vincular ingreso registrado',row(i.name,M(i.remaining))+select('movement','Movimiento',candidates.map(t=>
+            [t.id,D(t.date)+' · '+(t.description||'Ingreso')+' · '+M(t.amount)])),async f=>{
+                const next=structuredClone(s), t=next.transactions.find(t=>t.id===f.movement);
+                if(!t||t.incomeId||t.voided)throw Error('El movimiento ya no está disponible');
+                t.incomeId=i.canonicalId||i.id;
+                await commit(next);return true;
+            });
+        return;
+    }
+    const entries=s.incomes.scheduled.filter(x=>x.id===id||i.aliases?.includes(x.id));
+    if(!entries.length)throw Error('Revisá el registro manual que comparte esta fuente');
+    const period=i.occurrenceMonth||i.date?.slice(0,7);
+    const choices=rows.filter(j=>j.canonicalId&&j.occurrenceMonth===period&&j.canonicalId!==i.canonicalId);
+    open('Conciliar previsión',row(i.name,i.review)
+        +select('scheduled','Registro programado',entries.map(x=>[x.id,(x.name||x.id)+' · '+(x.date||'Sin fecha')+' · '+M(x.amount)]),id)
+        +select('resolution','Resolución',[['independent','Es un ingreso independiente'],['cancel','Cancelar previsión'],...choices.map(j=>
+            [j.canonicalId,'Vincular a '+j.name+' · '+j.date])]),async f=>{
+                const next=structuredClone(s), entry=next.incomes.scheduled.find(x=>x.id===f.scheduled);
+                if(!entry)throw Error('Registro no disponible');
+                const aliases=next.incomes.occurrenceAliases??={};
+                if(f.resolution==='cancel')entry.status='cancelled';
+                else if(f.resolution==='independent'){
+                    delete aliases[entry.id];
+                    for(const key of ['sourceId','seriesId','incomeSourceId','canonicalIncomeId','occurrenceId'])delete entry[key];
+                    entry.independent=true;
+                }else{aliases[entry.id]=f.resolution;entry.independent=false;}
+                await commit(next);return true;
+            });
 }
 
 function openExpectedIncome() {
@@ -230,7 +282,7 @@ function openExpectedIncome() {
         if(!name)throw Error('Ingresá un nombre para el cobro');
         const next=structuredClone(s);
         next.incomes.scheduled.push({id:E.uid(),name,amount:Number(f.amount),date:f.date,
-            accountId:f.account||null,status:'expected',confidence:'estimated'});
+            accountId:f.account||null,status:'expected',confidence:'estimated',independent:true});
         await commit(next);
         return true;
     });
@@ -698,6 +750,8 @@ tab='Recomendaciones';render();return true});
     });
 }
 async function act(a,id){
+if(a==='income-filter'){incomeFilter=id;render();return}
+if(a==='income-link'||a==='income-review'){reconcileIncome(a,id);return}
 if(a==='budget-filter'){showArchivedBudgets=!showArchivedBudgets;render();return}
 if(['budget-archive','budget-unarchive','budget-archive-series','budget-resume-series','budget-delete'].includes(a))return manageBudget(a,id);
 if(a==='daily-plan'){openDailyPlan(id||d.slice(0,7));return}
