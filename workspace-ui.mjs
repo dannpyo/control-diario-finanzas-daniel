@@ -198,9 +198,11 @@ export function createWorkspaceUI(ctx) {
                     <div><h3>${esc(g.name)}</h3><small>${status(p.status)}${g.targetDate?' · '+esc(D(g.targetDate)):''}</small></div>
                     <strong class="num">${p.amount===null?'Por definir':M(p.amount)}</strong></div>
                     <progress aria-label="Avance de ${esc(g.name)}" max="100" value="${p.percent}"></progress>
-                    ${row('Pagado',M(milestones.paid))}${row('Reservado',M(milestones.reserved))}${row('Pendiente de pagar',milestones.toPay==null?'Por definir':M(milestones.toPay))}${row('Pendiente de financiar',milestones.toFund==null?'Por definir':M(milestones.toFund))}
-                    ${(g.paymentPlan||[]).map(m=>row(m.name,m.amount==null?'Importe pendiente':M(m.amount),m.date||'Fecha por definir')+btn('Editar hito','plan-editmilestone',JSON.stringify([g.id,m.id]))).join('')}
-                    ${btn('Agregar hito','plan-milestone',g.id)}${g.paymentPlan?.length?btn('Pagar hito','plan-paygoal',g.id):''}
+                    ${row('Pagado al comercio',M(milestones.paid))}${milestones.installmentPending||milestones.installmentPaid?
+                        row('Capital financiado pendiente',M(milestones.capitalPending))+row('Cuotas efectivamente abonadas',M(milestones.installmentPaid))
+                        +row('Saldo de cuotas',M(milestones.installmentPending)):''}${row('Reservado',M(milestones.reserved))}${row('Pendiente de pagar',milestones.toPay==null?'Por definir':M(milestones.toPay))}${row('Pendiente de financiar',milestones.toFund==null?'Por definir':M(milestones.toFund))}
+                    ${(g.paymentPlan||[]).map(m=>row(m.name,m.amount==null?'Importe pendiente':M(m.amount),m.date||'Fecha por definir')+btn('Editar hito','plan-editmilestone',JSON.stringify([g.id,m.id]))+btn('Simular compra del hito','plan-finance',JSON.stringify([g.id,m.id]))).join('')}
+                    ${btn('Simular compra del objetivo','plan-finance',JSON.stringify([g.id,null]))}${btn('Agregar hito','plan-milestone',g.id)}${g.paymentPlan?.length?btn('Pagar hito','plan-paygoal',g.id):''}
                     ${row('Acumulado',M(p.saved),p.percent+' %')}${row('Restante',p.remaining===null?'Por definir':M(p.remaining))}
                     <div class="actions">${!['completed','archived','paused'].includes(p.status)?btn('Reservar','reservegoal',g.id):''}
                     ${p.reserved?btn('Liberar','goal-release',g.id):''}${btn('Editar','goal-edit',g.id)}

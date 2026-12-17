@@ -98,7 +98,7 @@ export function historicalPayment(book, obligation, fields) {
     return next;
 }
 
-export const editable = t => t && !t.voided && !t.historical && !t.adjustment && !t.salaryBatchId && !t.settlementBatchId && !t.reconciliationOnly;
+export const editable = t => t && !t.voided && !t.historical && !t.adjustment && !t.salaryBatchId && !t.settlementBatchId && !t.reconciliationOnly && !t.goalPurchaseId;
 const cardSensitive = t => t.cardAction || t.promotionId || t.promoAction || t.subscriptionId || t.debitCardId;
 
 export function editMovement(book, id, patch) {

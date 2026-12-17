@@ -1,6 +1,7 @@
 import * as E from './engine.mjs';
 import * as F from './finance.mjs';
 import * as P from './planning.mjs';
+import {quoteGoalPurchase,simulateGoalPurchase,buildGoalPurchase} from './goal-finance.mjs';
 
 export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,render}){
     const amount=(k,label,v='',required=false)=>fld(k,label,'number',v??'','min="0" step="1" '+(required?'required':''));
@@ -13,8 +14,9 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
         const s=state(),d=day(),v=E.overview(s,d);
         const forecast=E.forecast(s,d,90,scenarios);
         const low=forecast.reduce((a,b)=>a.cash<=b.cash?a:b);
-        const plan=P.debtPlan(s,d,scenarios.method,scenarios.extra);
-        const funding=low.cash<scenarios.extra?'La proyección no respalda el aporte extraordinario con los fondos protegidos.':'';
+        const position=E.prepaymentPosition(s,d), extra=Math.min(scenarios.extra,position.usable);
+        const plan=P.debtPlan(s,d,scenarios.method,extra);
+        const funding=extra<scenarios.extra?'El aporte simulado se reduce al excedente utilizable.':'';
         const risk=funding?'<p class="bad">'+funding+'</p>':'';
         const visits=Array.isArray(s.planning?.psychology)?s.planning.psychology:s.planning?.psychology?.visits||[];
         return card('Planificación',row('Saldo bancario',M(v.balance))+row('Dinero libre después de compromisos',M(v.raw))
@@ -24,13 +26,98 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
             +btn('Configurar guardias y feriados','plan-guards')+btn('Aumentos previstos','plan-raise')+btn('Gasto extraordinario o vehículo','plan-extra')+btn('Nueva fuente recurrente','plan-source'))
             +card('Consultas puntuales',visits.map(x=>row(x.visitType==='couple'?'Consulta de pareja':'Consulta individual',
                 M(x.amount??0),x.date||'Sin fecha')+btn('Editar consulta','plan-health',x.id)).join('')||'<p>Sin consultas programadas.</p>')
-            +card('Plan libre de deudas',risk+(plan.warning?row('Datos pendientes',plan.warning):
+            +card('Plan libre de deudas',row('Dinero existente',M(position.existing))+row('Dinero comprometido',M(position.committed))
+                +row('Dinero disponible hoy',M(position.available))+row('Crédito disponible',M(position.credit),'Línea bancaria')
+                +row('Ingresos futuros a 90 días',M(position.futureIncome))+row('Excedente utilizable',M(position.usable),'Protege los compromisos hasta '+position.through)
+                +row('Aporte extraordinario utilizado en el escenario',M(extra))+risk+(plan.warning?row('Datos pendientes',plan.warning):
                 row('Cancelación estimada',plan.end)+row('Meses ahorrados',plan.saved??'Por determinar')
                 +'<p>Simulación con cuota liberada reinvertida. Confirmá liquidación y comisiones de prepago.</p>'
                 +'<div aria-label="Saldo simulado">'+plan.points.filter((_,i)=>i%12===0||i===plan.points.length-1).map(n=>
                     '<meter min="0" max="'+(plan.points[0]||1)+'" value="'+n+'"></meter> '+M(n)).join('<br>')+'</div>'));
     }
+    function goalPurchase(id){
+        const [goalId,milestoneId]=JSON.parse(id),g=state().goals.find(g=>g.id===goalId);
+        if(!g)throw Error('Objetivo no encontrado');
+        const m=g.paymentPlan?.find(m=>m.id===milestoneId), d=day();
+        const prior=state().transactions.findLast(t=>t.goalPurchaseId&&!t.voided&&t.goalId===goalId
+            &&(t.milestoneId||null)===milestoneId&&t.financing)?.financing;
+        let shown=null;
+        const estimate=node=>{
+            const summary=document.getElementById('goal-finance-preview');
+            summary.innerHTML=node;
+        };
+        open('Simular compra para '+(m?.name||g.name),
+            select('mode','Modalidad',[['cash','Efectivo'],['transfer','Transferencia'],['single','Tarjeta en un pago'],
+                ['installments','Tarjeta en cuotas'],['mixed','Entrega y saldo en cuotas']],prior?.mode||'cash')
+            +select('account','Cuenta de pago',accounts(),prior?.accountId)
+            +select('card','Tarjeta',[['','Seleccioná una tarjeta'],...state().cards.map(c=>[c.id,c.name])])
+            +amount('price','Precio al contado',prior?.cashPrice??m?.amount??g.agreedTotal??g.amount,true)
+            +amount('total','Precio total financiado, incluida la entrega',prior?.total)
+            +amount('down','Entrega inicial',prior?.down)
+            +select('downMethod','Medio de la entrega (modalidad mixta)',[['transfer','Transferencia'],['cash','Efectivo']],prior?.downMethod)
+            +amount('principal','Capital financiado',prior?.principal)
+            +fld('count','Cantidad de cuotas','number',prior?.schedule.length??6,'min="1" max="120" step="1"')
+            +select('interest','Interés',[['unknown','Según precio total informado'],['none','Sin intereses'],['rate','Tasa documentada']],prior?.interestFree?'none':prior?.rate!=null?'rate':'unknown')
+            +fld('rate','Tasa anual (%)','number',prior?.rate??'','min="0" step="any"')
+            +amount('fees','Comisiones incluidas en el total',prior?.fees)
+            +amount('financeCost','Costo financiero total informado (opcional)',prior?.financeCost)
+            +date('date','Fecha de compra',d)+date('firstDue','Primer vencimiento',null)
+            +amount('monthly','Cuota mensual pactada (opcional)')
+            +select('limitBasis','Consumo inicial de la línea de crédito',[['total','Saldo total financiado'],['principal','Solo capital, según el banco']],prior?.limitBasis)
+            +'<div id="goal-finance-preview" aria-live="polite"></div>',async f=>{
+                const number=key=>f[key]===''?null:Number(f[key]);
+                const base={goalId,milestoneId,accountId:f.account,cardId:f.card,date:f.date,mode:f.mode,cashPrice:+f.price,
+                    total:number('total'),down:number('down'),downMethod:f.downMethod,principal:number('principal'),rate:f.interest==='rate'?number('rate'):null,
+                    interestFree:f.interest==='none',fees:number('fees'),count:+f.count,firstDue:f.firstDue,monthly:number('monthly'),limitBasis:f.limitBasis};
+                if(f.interest==='rate'&&base.rate==null)throw Error('Indicá la tasa documentada');
+                const quote=quoteGoalPurchase(state(),base);
+                if(f.financeCost!==''&&quote.card&&+f.financeCost!==quote.financeCost)throw Error('El costo financiero debe coincidir con la diferencia entre el total y el contado');
+                const signature=JSON.stringify(base);
+                if(shown===signature){
+                    if(!confirm('¿Confirmás que la compra y la entrega indicada ya se realizaron?'))return false;
+                    if(quote.warnings.length&&!confirm(quote.warnings.join('\n')+'\n¿Registrar la compra efectuada?'))return false;
+                    await commit(buildGoalPurchase(state(),quote));return true;
+                }
+                const plan=simulateGoalPurchase(state(),quote,d);
+                const deficit=plan.monthly.filter(p=>p.minimum<0).map(p=>p.month);
+                const mayRecord=quote.date<=d&&quote.down<=E.accountBalance(state(),quote.accountId)&&(!quote.card||quote.limitCharge<=quote.creditBefore);
+                const options=[{label:'Contado',mode:'cash'},...(base.cardId?[{label:'Pago único',mode:'single',count:1},
+                    ...[...new Set([3,6,9,12,base.count])].filter(n=>n>1&&n<=120).map(count=>({label:count+' cuotas',mode:base.mode==='mixed'?'mixed':'installments',count}))]:[])];
+                const comparisons=options.map(item=>{
+                    try {
+                        const sharedTotal=quote.card&&item.mode!=='cash'?base.total??base.cashPrice:null;
+                        const variant=quoteGoalPurchase(state(),{...base,mode:item.mode,count:item.count,total:sharedTotal,
+                            monthly:null,principal:null,fees:sharedTotal==null?null:base.fees,rate:null,interestFree:false});
+                        const result=simulateGoalPurchase(state(),variant,d);
+                        return row(item.label,M(result.total),'Entrega '+M(result.down)+' · primera cuota '+M(result.schedule[0]?.amount||0)
+                            +' · menor saldo '+M(result.minimum.cash)+(result.warnings.length?' · revisar condiciones':''));
+                    }catch(error){return row(item.label,error.message);}
+                }).join('');
+                estimate(card('Resultado de la simulación',row('Crédito antes',plan.creditBefore==null?'No aplica':M(plan.creditBefore))
+                    +row('Crédito después',plan.creditAfter==null?'No aplica':M(plan.creditAfter))+row('Entrega necesaria',M(plan.down))
+                    +row('Cuota adicional',M(plan.schedule[0]?.amount||0),plan.schedule.length>1?'Última cuota '+M(plan.schedule.at(-1).amount):'')
+                    +row('Costo financiero total',M(plan.financeCost))+row('Saldo bancario después de la entrega',M(plan.liquidity))
+                    +row('Disponible tras asignaciones',M(plan.free),'Variación '+M(plan.changeFree))
+                    +row('Menor saldo proyectado',M(plan.minimum.cash),plan.minimum.date)
+                    +row('Meses con déficit',deficit.join(' · ')||'Ninguno')
+                    +'<p>La proyección conserva los compromisos de ahorro y de los demás objetivos. La variación del disponible refleja el margen que queda después de esas asignaciones.</p>'
+                    +plan.warnings.map(w=>'<p class="bad">'+esc(w)+'</p>').join(''))
+                    +card('Comparar modalidades',comparisons+'<p>Las alternativas con tarjeta usan el total informado como hipótesis común. Verificá el precio de cada plazo con el comercio.</p>')
+                    +'<details><summary>Flujo mensual proyectado</summary>'+plan.monthly.map(p=>row(p.month,M(p.closing),
+                        'Ingresos '+M(p.income)+' · salidas '+M(p.outgoing)+' · mínimo '+M(p.minimum)+' · variación '+M(p.closing-p.baseline))).join('')+'</details>');
+                document.getElementById('submit').textContent=mayRecord?'Confirmar compra realizada':'Volver a simular';
+                shown=mayRecord?signature:null;
+                return false;
+            },'Simular');
+        document.getElementById('fields').oninput=event=>{
+            if(!document.getElementById('goal-finance-preview'))return;
+            shown=null;
+            document.getElementById('submit').textContent='Simular';
+        };
+    }
+
     function action(a,id){
+        if(a==='plan-finance'){goalPurchase(id);return;}
         const s=state(),d=day(),month=d.slice(0,7);
         if(a==='plan-extra'){
             const x=s.planning?.extraExpense;

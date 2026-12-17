@@ -79,8 +79,27 @@ export function validate(s) {
 export const active=s=>s.transactions.filter(t=>!t.voided&&!t.historical&&t.affectsBalance!==false);
 export function accountBalance(s,id,through){return (s.accounts.find(a=>a.id===id)?.openingBalance||0)+active(s).filter(t=>!through||t.date<=through).reduce((v,t)=>v+(t.accountId===id?(t.type==='income'?t.amount:-t.amount):0)+(t.type==='transfer'&&t.toAccountId===id?t.amount:0),0)}
 export const balance=s=>s.accounts.reduce((v,a)=>v+accountBalance(s,a.id),0);
-export const paid=(s,id)=>s.transactions.filter(t=>!t.voided&&(t.historical?t.historicalSettlement===true:t.affectsBalance!==false)).filter(t=>(t.obligationId===id||t.parentObligationId===id)&&t.type==='expense').reduce((v,t)=>v+t.amount,0);
-const appliedToReserve=(s,id)=>paid(s,id)+s.transactions.filter(t=>!t.voided&&!t.historical&&t.type==='expense'&&t.obligationId!==id&&t.parentObligationId!==id&&(t.goalId===id||t.milestoneId===id)).reduce((n,t)=>n+t.amount,0);
+export const paid=(s,id)=>s.transactions.filter(t=>!t.voided&&(t.historical?t.historicalSettlement===true:t.affectsBalance!==false||t.goalPurchaseId&&t.merchantPaid!=null)).filter(t=>(t.obligationId===id||t.parentObligationId===id||t.goalObligationId===id)&&t.type==='expense').reduce((v,t)=>v+(t.goalObligationId===id?t.merchantPaid??t.amount:t.amount),0);
+function appliedToReserve(s,id){
+    const goal=s.goals.find(g=>g.id===id||g.obligationId===id||g.paymentPlan?.some(m=>m.id===id));
+    if(!goal)return paid(s,id);
+    const target=goal.paymentPlan?.find(m=>m.id===id);
+    const milestoneCash=new Map();
+    const record=(milestoneId,amount)=>milestoneCash.set(milestoneId,(milestoneCash.get(milestoneId)||0)+amount);
+    for(const t of active(s).filter(t=>t.type==='expense'&&t.goalId===goal.id&&t.cardAction!=='payment'))record(t.milestoneId,t.amount);
+    for(const card of s.cards){
+        for(const b of C.cardLedger(s,card).buckets.filter(x=>x.installment&&x.purchase.goalId===goal.id))record(b.purchase.milestoneId,b.paid||0);
+    }
+    if(target)return milestoneCash.get(id)||0;
+    let amount=0;
+    for(const [key,value] of milestoneCash){
+        const specific=s.reserves.find(r=>!r.released&&r.targetId===key);
+        amount+=Math.max(0,value-(specific?.amount||0));
+    }
+    const linked=id===goal.obligationId?s.transactions.filter(t=>!t.voided&&!t.goalId&&t.type==='expense'&&
+        (t.obligationId===id||t.parentObligationId===id)).reduce((n,t)=>n+t.amount,0):0;
+    return amount+linked;
+}
 export const effectiveReserve=(s,r)=>Math.max(0,r.amount-Math.max(0,appliedToReserve(s,r.targetId)-(r.paidAtCreation||0)));
 export const reserved=(s,id)=>s.reserves.filter(r=>r.targetId===id&&!r.released).reduce((v,r)=>v+effectiveReserve(s,r),0);
 export const left=(s,o)=>s.cards.some(c=>c.id===o.id)?C.cardLedger(s,s.cards.find(c=>c.id===o.id)).oldDebt:Math.max(0,o.amount-paid(s,o.id));
@@ -221,7 +240,7 @@ export function budgetView(s,d){
         let amount=current&&(!b.protectUntil||d<=b.protectUntil)?b.amount:b.monthlyAmount??b.amount;
         const ideal=current?b.idealAmount??b.min??amount:b.monthlyAmount??b.idealAmount??amount;
         const row={...b,seriesId:key,id:current?b.id:key+':'+month,period:month,amount:ideal,idealAmount:ideal,
-            maxAmount:Math.max(ideal,b.maxAmount??b.max??ideal),spent:current?b.spent||0:0,
+            maxAmount:Math.max(ideal,current?b.maxAmount??b.monthlyMax??b.max??ideal:b.monthlyMax??b.maxAmount??b.max??ideal),spent:current?b.spent||0:0,
             protectUntil:current?b.protectUntil:monthDate(month,b.reserveDay||31)};
         if(current&&b.remainingPlanAsOf&&b.remainingIdeal!=null){
             const baseline=b.spentAtPlan??spent({...s,transactions:s.transactions.filter(t=>t.date<=b.remainingPlanAsOf)},row);
@@ -239,7 +258,64 @@ export function budgetView(s,d){
     }
     return rows;
 }
-export function overview(s,d=today()){d=d<s.metadata.cutoffDate?s.metadata.cutoffDate:d;let future=incomes(s,d,addDays(d,62)),next=future[0],nextLater=future.find(i=>i.date>d),h=nextLater?addDays(nextLater.date,-1):addDays(d,30);if(h<d)h=d;const obs=obligations(s,h);let essentials=obs.filter(o=>o.essential&&o.collectionMode!=='salary_withheld_at_credit'&&o.dueDate&&o.dueDate<=h);const bs=budgetView(s,d,h);let commitments=essentials.reduce((n,o)=>n+o.remaining,0);let budgetReserve=bs.filter(b=>b.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd)).reduce((n,b)=>n+budgetLeft(s,b),0);budgetReserve-=bs.filter(b=>b.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd)).reduce((n,b)=>n+Math.min(budgetLeft(s,b),essentials.filter(o=>o.budgetId===b.id).reduce((v,o)=>v+o.remaining,0)),0);let covered=new Set(essentials.map(o=>o.id));let virtual=s.reserves.filter(r=>!r.released).reduce((n,r)=>{if(r.targetId.startsWith('card-cycle:'))return n;let o=obs.find(o=>o.id===r.targetId);const c=s.cards.find(c=>c.id===r.targetId);let b=bs.find(b=>b.id===r.targetId);let coveredAmount=covered.has(r.targetId)?o.remaining:b?.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd)?budgetLeft(s,b):0;return n+Math.max(0,(c?Math.min(effectiveReserve(s,r),C.cardLedger(s,c).oldDebt):effectiveReserve(s,r))-coveredAmount)},0);let cardDebt=C.cardMetrics(s).newDebt;let cardDue=essentials.filter(o=>o.kind==='card_cycle').reduce((n,o)=>n+o.remaining,0);let cardReserve=Math.max(0,cardDebt-cardDue);let raw=balance(s)-commitments-budgetReserve-virtual-cardReserve-(s.settings.safetyBuffer||0);return {date:d,horizon:h,next,obs,essentials,budgets:bs,commitments,budgetReserve,virtual,cardReserve,cardDebt,cardUnbacked:Math.min(cardDebt,Math.max(0,-raw)),raw,safe:Math.max(0,raw),balance:balance(s)}}
+function goalCommitments(s,through){
+    return s.goals.filter(g=>!['completed','archived','paused','cancelled'].includes(g.status)&&!g.obligationId)
+        .flatMap(g=>{
+            const entries=g.paymentPlan?.length?g.paymentPlan:[{date:g.targetDate,amount:g.agreedTotal??g.amount}];
+            const expenses=s.transactions.filter(t=>!t.voided&&!t.historical&&t.type==='expense'&&t.goalId===g.id&&t.cardAction!=='payment');
+            return entries.filter(m=>m.date&&m.date<=through&&m.amount>0).map(m=>{
+                const merchant=expenses.filter(t=>!m.id||t.milestoneId===m.id).reduce((n,t)=>n+(t.merchantPaid??t.amount),0);
+                return {id:'goal-plan:'+(m.id||g.id),goalId:g.id,milestoneId:m.id,kind:'goal_plan',
+                    name:m.name||g.name,dueDate:m.date,remaining:Math.max(0,m.amount-merchant),essential:true,accountId:m.accountId||g.accountId,
+                    status:'pending'};
+            }).filter(o=>o.remaining);
+        });
+}
+
+function coverWithReserves(s,entries,reserves){
+    const held=new Map(reserves.map(r=>{
+        const c=s.cards.find(c=>c.id===r.targetId);
+        return [r.targetId,c?Math.min(effectiveReserve(s,r),C.cardLedger(s,c).oldDebt):effectiveReserve(s,r)];
+    }));
+    function consume(amount,targets){
+        let rest=amount;
+        for(const id of new Set(targets.filter(Boolean))){
+            const available=held.get(id)||0,used=Math.min(available,rest);
+            if(used){held.set(id,available-used);rest-=used;}
+        }
+        return amount-rest;
+    }
+    const covered=new Map();
+    for(const [index,entry] of entries.entries()){
+        const goal=s.goals.find(g=>g.id===entry.goalId);
+        covered.set(index,consume(entry.amount,[entry.targetId,entry.milestoneId,goal?.obligationId,entry.goalId]));
+    }
+    return {held,covered};
+}
+
+export function overview(s,d=today()){
+    d=d<s.metadata.cutoffDate?s.metadata.cutoffDate:d;
+    const future=incomes(s,d,addDays(d,62)),next=future[0],nextLater=future.find(i=>i.date>d);
+    const h=nextLater?addDays(nextLater.date,-1):addDays(d,30);
+    const obs=obligations(s,h),bs=budgetView(s,d);
+    const essentials=obs.filter(o=>o.essential&&o.collectionMode!=='salary_withheld_at_credit'&&o.dueDate&&o.dueDate<=h);
+    const goals=goalCommitments(s,h);
+    const commitments=[...essentials,...goals].reduce((n,o)=>n+o.remaining,0);
+    const budgets=bs.filter(b=>b.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd));
+    const provisions=budgets.map(b=>({targetId:b.id,amount:Math.max(0,budgetLeft(s,b)-essentials.filter(o=>o.budgetId===b.id).reduce((n,o)=>n+o.remaining,0))}));
+    const budgetReserve=provisions.reduce((n,b)=>n+b.amount,0);
+    const coverage=[...provisions,...essentials.flatMap(o=>o.allocations?.length?o.allocations:
+        [{...o,targetId:o.id,amount:o.remaining}]),...goals.map(o=>({...o,amount:o.remaining}))];
+    const reserves=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:'));
+    const virtual=[...coverWithReserves(s,coverage,reserves).held.values()].reduce((n,v)=>n+v,0);
+    const cards=C.cardMetrics(s),cardDebt=cards.newDebt;
+    const immediate=cards.cards.reduce((n,c)=>n+c.newDebt-c.installmentDebt,0);
+    const cardDue=essentials.filter(o=>o.kind==='card_cycle').reduce((n,o)=>n+o.remaining-(o.financedAmount||0),0);
+    const cardReserve=Math.max(0,immediate-cardDue),cash=balance(s);
+    const raw=cash-commitments-budgetReserve-virtual-cardReserve-(s.settings.safetyBuffer||0);
+    return {date:d,horizon:h,next,obs,essentials,budgets:bs,commitments,budgetReserve,virtual,cardReserve,cardDebt,
+        cardUnbacked:Math.min(cardDebt,Math.max(0,-raw)),raw,safe:Math.max(0,raw),balance:cash};
+}
 export function addMovement(s, input) {
     const t = {...input, id: input.id ?? uid()};
     if (!int(t.amount) || !t.amount) throw Error('Importe positivo requerido');
@@ -323,13 +399,25 @@ export function recordSalary(s, income, debits) {
     return next;
 }
 export function simulate(s,t,d){let c=structuredClone(s);addMovement(c,t);return overview(c,d)}
+export function prepaymentPosition(s,d=today()){
+    const v=overview(s,d), horizon=90;
+    const outflows=forecast(s,d,horizon,{includeExpected:false});
+    const withIncome=forecast(s,d,horizon);
+    const through=addDays(d,horizon);
+    const incomesFuture=incomes(s,d,through).reduce((n,x)=>n+x.remaining,0);
+    const noIncomeMinimum=outflows.reduce((n,p)=>Math.min(n,p.cash),v.raw);
+    const cards=C.cardMetrics(s);
+    return {existing:v.balance,committed:v.balance-v.raw,available:v.safe,credit:cards.available,
+        futureIncome:incomesFuture,minimumWithIncome:withIncome.reduce((n,p)=>Math.min(n,p.cash),v.raw),
+        usable:Math.max(0,noIncomeMinimum),through};
+}
 export function recommend(s, d) {
     const v = overview(s, d);
     const ordered = [...v.essentials].sort((a,b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
     const other = v.obs.filter(o => !ordered.some(x => x.id === o.id)
         && (o.kind === 'extraordinary' || o.dueDate <= addDays(v.date, 45)));
     let available = Math.max(0, v.balance - v.budgetReserve - v.virtual - v.cardReserve - (s.settings.safetyBuffer || 0));
-    let discretionary = Math.max(0, Math.min(v.safe, ...forecast(s, v.date, 30, {includeExpected:false}).map(x => x.cash)));
+    let discretionary = prepaymentPosition(s,v.date).usable;
     let balanceAfter = v.balance;
     return [...ordered, ...other].map(o => {
         const essential = ordered.includes(o);
@@ -355,7 +443,7 @@ export function recommend(s, d) {
             reason = 'El compromiso sigue protegido hasta el pago';
         } else if (cap > 0) {
             action = essential ? (cap === o.remaining ? 'Pagar / reservar' : 'Evaluar pago parcial') : 'Evaluar pago anticipado';
-            reason = essential ? 'Vence antes del próximo cobro previsto' : 'Considera los compromisos si se retrasan los cobros a 30 días';
+            reason = essential ? 'Vence antes del próximo cobro previsto' : 'Considera compromisos y objetivos sin cobros adicionales durante 90 días';
         } else {
             action = 'Esperar / negociar';
             reason = 'Proteger compromisos y liquidez';
@@ -364,7 +452,14 @@ export function recommend(s, d) {
     });
 }
 export function reserve(s,targetId,amount,name){if(!int(amount)||!amount)throw Error('Reserva inválida');if(targetId.startsWith('card-cycle:'))throw Error('Estos consumos ya tienen reserva automática');const old=s.reserves.find(r=>r.targetId===targetId&&!r.released);if(old){old.amount=amount;old.paidAtCreation=appliedToReserve(s,targetId)}else s.reserves.push({id:uid(),targetId,amount,name,paidAtCreation:appliedToReserve(s,targetId)});return s}
-export function undo(s,id){let t=s.transactions.find(t=>t.id===id&&!t.historical);if(!t)throw Error('Movimiento no editable');if(t.settlementBatchId){for(const entry of s.transactions.filter(x=>x.settlementBatchId===t.settlementBatchId))entry.voided=true;return s}if(t.adjustment)throw Error('Registrá una nueva conciliación para corregir este ajuste');if(t.salaryBatchId){for(const entry of s.transactions.filter(x=>x.salaryBatchId===t.salaryBatchId))entry.voided=true;return s}if((t.promoAction==='purchase'||t.debitCardId&&t.type==='expense')&&s.transactions.some(x=>!x.voided&&!x.historical&&x.purchaseId===id))throw Error('Anulá primero el reintegro vinculado');if(t.cardAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&(x.purchaseId===id||x.cardAction==='payment'&&x.cardId===t.cardId)))throw Error('Anulá primero los pagos o reintegros vinculados');t.voided=true;return s}
+export function undo(s,id){let t=s.transactions.find(t=>t.id===id&&!t.historical);if(!t)throw Error('Movimiento no editable');if(t.settlementBatchId){for(const entry of s.transactions.filter(x=>x.settlementBatchId===t.settlementBatchId))entry.voided=true;return s}if(t.goalPurchaseId){
+    const group=s.transactions.filter(x=>x.goalPurchaseId===t.goalPurchaseId);
+    if(group.some(p=>p.cardId&&s.transactions.some(x=>!x.voided&&(x.purchaseId===p.id||x.cardAction==='payment'&&x.cardId===p.cardId&&x.date>=p.date))))
+        throw Error('Anulá primero los pagos o reintegros asociados a la compra');
+    for(const entry of group)entry.voided=true;
+    return s;
+}
+if(t.adjustment)throw Error('Registrá una nueva conciliación para corregir este ajuste');if(t.salaryBatchId){for(const entry of s.transactions.filter(x=>x.salaryBatchId===t.salaryBatchId))entry.voided=true;return s}if((t.promoAction==='purchase'||t.debitCardId&&t.type==='expense')&&s.transactions.some(x=>!x.voided&&!x.historical&&x.purchaseId===id))throw Error('Anulá primero el reintegro vinculado');if(t.cardAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&(x.purchaseId===id||x.cardAction==='payment'&&x.cardId===t.cardId)))throw Error('Anulá primero los pagos o reintegros vinculados');t.voided=true;return s}
 export function importState(current,incoming){validate(incoming);if(JSON.stringify(current)===JSON.stringify(incoming))return current;return structuredClone(incoming)}
 
 export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='base'}={}){
@@ -379,7 +474,7 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
         }
     };
     const obligationsDue=obligations(s,end,{maximum}).filter(o=>o.kind!=='card_cycle'&&o.essential&&o.dueDate);
-    const covered=new Map();
+    const covered=new Map(),datedAllocations=[];
     for(const o of obligationsDue){
         let date=o.suggestedDate&&(scenario==='plan'||o.suggestedDate<o.dueDate)?o.suggestedDate:o.dueDate;
         if(o.collectionMode==='salary_withheld_at_credit'){
@@ -389,18 +484,23 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
             date=salary.date;
         }
         if(date>end)continue;
-        post(outflows,date,o.remaining);
+        if(o.goalId)datedAllocations.push({...o,amount:o.remaining,date});
+        else post(outflows,date,o.remaining);
         covered.set(o.id,o.remaining);
     }
     for(const c of s.cards){
         const ledger=C.cardLedger(s,c);
-        post(outflows,d,ledger.newDebt);
+        post(outflows,d,ledger.newDebt-ledger.installmentDebt);
         const date=scenario==='plan'?c.plannedSettlementDate:null;
         if(date&&!covered.has(c.id)){
             post(outflows,date,ledger.oldDebt);
             if(date<=end)covered.set(c.id,ledger.oldDebt);
         }
     }
+    for(const o of C.cardObligations(s))for(const part of o.allocations){
+        if(o.dueDate<=end)datedAllocations.push({...part,date:o.dueDate});
+    }
+    for(const o of goalCommitments(s,end))datedAllocations.push({...o,date:o.dueDate,amount:o.remaining});
     for(const i of income)post(inflows,i.date,i.remaining);
     const extra=s.planning?.extraExpense;
     if(maximum&&extra?.enabled&&extra.date>=d)post(outflows,extra.date,extra.amount);
@@ -421,13 +521,19 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
             }
         }
     }
-    for(const r of s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:'))){
-        const b=view.budgets.find(b=>b.id===r.targetId);
-        const c=s.cards.find(c=>c.id===r.targetId);
-        let held=effectiveReserve(s,r);
-        if(c)held=Math.min(held,C.cardLedger(s,c).oldDebt);
-        post(outflows,d,Math.max(0,held-(covered.get(r.targetId)??(b?budgetLeft(s,b):0))));
+    const reserves=s.reserves.filter(r=>!r.released&&!r.targetId.startsWith('card-cycle:'));
+    const coverage=[...reserves.map(r=>{
+        const budget=view.budgets.find(b=>b.id===r.targetId);
+        return {targetId:r.targetId,amount:covered.get(r.targetId)??(budget?budgetLeft(s,budget):0)};
+    }),...datedAllocations.sort((a,b)=>a.date.localeCompare(b.date))];
+    const allocation=coverWithReserves(s,coverage,reserves);
+    let protectedForGoals=0;
+    for(const [i,entry] of coverage.entries())if(entry.date){
+        const funded=allocation.covered.get(i);
+        protectedForGoals+=funded;
+        post(outflows,entry.date,entry.amount-funded);
     }
+    post(outflows,d,protectedForGoals+[...allocation.held.values()].reduce((n,amount)=>n+amount,0));
     let cash=balance(s)-(s.settings.safetyBuffer||0);
     return Array.from({length:days+1},(_,index)=>{
         const date=addDays(d,index),plus=inflows.get(date)||0,minus=outflows.get(date)||0;
