@@ -361,8 +361,9 @@ function dailyProvisions(s,d,entries,budgets){
 }
 
 export function withholdingMatches(o,i){
-    if(!i||!o.dueDate||i.occurrenceMonth!==o.dueDate.slice(0,7)&&i.date?.slice(0,7)!==o.dueDate.slice(0,7))return false;
+    if(!i)return false;
     if(o.salaryOccurrenceId)return [i.id,i.canonicalId,...(i.aliases||[])].includes(o.salaryOccurrenceId);
+    if(!o.dueDate||i.occurrenceMonth!==o.dueDate.slice(0,7)&&i.date?.slice(0,7)!==o.dueDate.slice(0,7))return false;
     if(o.salarySourceId)return i.sourceId===o.salarySourceId&&(o.salaryPayoutId==null||String(i.payoutId)===String(o.salaryPayoutId));
     return !!(o.salaryIncomeInstitution&&incomeName(o.salaryIncomeInstitution)===incomeName(i.institution));
 }
@@ -370,7 +371,10 @@ export function withholdingMatches(o,i){
 function withholdingAllocations(obligations,income){
     const room=new Map(income.map(i=>[i.id,i.remaining]));
     const result=new Map();
-    for(const o of obligations.filter(o=>o.collectionMode==='salary_withheld_at_credit').sort((a,b)=>(a.dueDate||'').localeCompare(b.dueDate||''))){
+    const specificity=o=>o.salaryOccurrenceId?3:o.salarySourceId&&o.salaryPayoutId!=null?2:o.salarySourceId?1:0;
+    const retained=obligations.filter(o=>o.collectionMode==='salary_withheld_at_credit')
+        .sort((a,b)=>specificity(b)-specificity(a)||(a.dueDate||'').localeCompare(b.dueDate||''));
+    for(const o of retained){
         let remaining=o.remaining;
         const parts=[];
         for(const i of income.filter(i=>withholdingMatches(o,i))){
@@ -560,7 +564,7 @@ export function recordSalary(s, income, debits) {
     const ids = new Set();
     for (const debit of debits) {
         const id = debit.obligationId;
-        if (ids.has(id) || !obligations(s, addDays(income.date, 45)).some(o => o.id === id && o.automatic && o.dueDate?.slice(0,7)===income.date.slice(0,7) && (!paid(s,id)||o.collectionMode==='salary_withheld_at_credit') && (!(o.salarySourceId||o.salaryIncomeInstitution||o.salaryOccurrenceId)||withholdingMatches(o,context)))) {
+        if (ids.has(id) || !obligations(s, addDays(income.date, 45)).some(o => o.id === id && o.automatic && (o.dueDate?.slice(0,7)===income.date.slice(0,7)||o.salaryOccurrenceId&&withholdingMatches(o,context)) && (!paid(s,id)||o.collectionMode==='salary_withheld_at_credit') && (!(o.salarySourceId||o.salaryIncomeInstitution||o.salaryOccurrenceId)||withholdingMatches(o,context)))) {
             throw Error('Débito automático ya registrado o inválido');
         }
         ids.add(id);
@@ -666,7 +670,8 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
         activity.set(day,details);
     };
     const cardLedgers=new Map(s.cards.map(c=>[c.id,C.cardLedger(s,c)]));
-    const obligationsDue=obligations(s,end,{maximum}).filter(o=>o.kind!=='card_cycle'&&(o.essential||o.fundingIncomeId||o.collectionMode==='salary_withheld_at_credit')&&o.dueDate);
+    const obligationsDue=obligations(s,addDays(end,31),{maximum}).filter(o=>o.kind!=='card_cycle'&&(o.essential||o.fundingIncomeId||o.collectionMode==='salary_withheld_at_credit')
+        &&o.dueDate&&(o.dueDate<=end||o.suggestedDate&&o.suggestedDate<=end||o.salaryOccurrenceId));
     const knownIncome=includeExpected?income:incomes(s,d,end,{scenario});
     const salaryPlans=withholdingAllocations(obligationsDue,knownIncome);
     const funding=includeExpected?cardFundingPlans(s,d,{scenario}):[];

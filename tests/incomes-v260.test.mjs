@@ -88,3 +88,20 @@ test('la anulación de un duplicado conserva la ocurrencia recurrente y sus refe
     assert.ok(occurrence.aliases.includes('migration-duplicate'));
     assert.equal(s.transactions.length,0);
 });
+
+test('la retención vinculada a un desembolso tiene prioridad y usa su fecha efectiva',()=>{
+    const s=book();
+    s.obligations=[
+        {id:'group',name:'Retención de grupo ficticia',automatic:true,amount:80000,
+            collectionMode:'salary_withheld_at_credit',salaryIncomeInstitution:'Institución ficticia',dueDate:'2026-01-03'},
+        {id:'linked',name:'Retención vinculada ficticia',automatic:true,amount:70000,
+            collectionMode:'salary_withheld_at_credit',salaryOccurrenceId:'salary:2026-01:0',dueDate:'2026-02-01'}
+    ];
+    const result=E.forecast(s,date,29);
+    assert.equal(result.find(x=>x.date==='2026-01-05').bankOut,100000);
+    assert.equal(result.find(x=>x.date==='2026-01-22').bankOut,50000);
+    const next=E.recordSalary(s,{date:'2026-01-05',incomeId:'salary:2026-01:0',accountId:'a',amount:30000,amountMode:'net'},
+        [{obligationId:'linked',amount:70000}]);
+    assert.equal(E.balance(next),330000);
+    assert.equal(E.paid(next,'linked'),70000);
+});
