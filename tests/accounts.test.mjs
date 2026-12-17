@@ -32,8 +32,8 @@ test('Inicio respeta orden, favoritas, visibilidad y el comportamiento de respal
         {id:'legacy'}, {id:'shown',favorite:true,displayOrder:2}, {id:'hidden',favorite:true,showOnHome:false},
         {id:'archived',favorite:true,archived:true}, {id:'first',favorite:true,displayOrder:1}
     ];
-    assert.deepEqual(F.homeAccounts(list).map(a=>a.id),['first','shown']);
-    assert.deepEqual(F.homeAccounts([{id:'a'},{id:'b'},{id:'c'},{id:'d'}]).map(a=>a.id),['a','b','c']);
+    assert.deepEqual(F.homeAccounts(list).map(a=>a.id),['first','shown','legacy']);
+    assert.deepEqual(F.homeAccounts([{id:'a'},{id:'b'},{id:'c'},{id:'d'}]).map(a=>a.id),['a','b','c','d']);
     assert.deepEqual(F.orderedAccounts(list).map(a=>a.id),['first','shown','legacy','hidden','archived']);
     assert.equal(list[0].id,'legacy');
 });

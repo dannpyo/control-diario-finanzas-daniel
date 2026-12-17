@@ -185,7 +185,7 @@ const accountMotifs = {
     comecipar:'comecipar'
 };
 
-export function accountFace(account, {esc, M, name, amount, label, reconciliation, updated, clickable=false}) {
+export function accountFace(account, {esc, M, name, amount, label, reconciliation, updated, clickable=false, compact=false}) {
     const template = accountTemplate(account);
     const come = template==='comecipar';
     const issuer = account.bank?.trim?.();
@@ -197,7 +197,7 @@ export function accountFace(account, {esc, M, name, amount, label, reconciliatio
     const custom = Object.hasOwn(colors,account.color) && (account.colorMode==='custom' || template==='generic');
     const brandIcon = Object.hasOwn(iconNames,account.icon)?account.icon:template==='cash'?'wallet':'bank';
     const body = `${motif(accountMotifs[template])}${art?`<img class="wallet-art" alt="" src="${esc(art)}">`:''}
-        <span class="account-brand">${icon(brandIcon)} <span>${esc(bank)}</span></span>
+        <span class="account-brand">${icon(brandIcon)}${compact?'':` <span>${esc(bank)}</span>`}</span>
         <span class="account-type">${esc(label)}</span>
         <span class="account-alias">${esc(name)}${account.favorite?` <span class="account-star" aria-label="Favorita">★</span>`:''}</span>
         <strong class="num account-balance">${M(amount)}</strong>

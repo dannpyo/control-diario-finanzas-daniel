@@ -14,8 +14,7 @@ export function orderedAccounts(accounts) {
 
 export function homeAccounts(accounts) {
     const visible = orderedAccounts(accounts).filter(a=>!a.archived && a.showOnHome!==false);
-    const favorites = visible.filter(a=>a.favorite===true);
-    return favorites.length ? favorites : visible.slice(0,3);
+    return visible.sort((a,b)=>Number(b.favorite===true)-Number(a.favorite===true));
 }
 
 export function accountPosition(book, account, date) {

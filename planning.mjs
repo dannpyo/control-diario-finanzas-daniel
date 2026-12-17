@@ -1,49 +1,14 @@
 import * as E from './engine.mjs';
+import {migrateBudgets} from './budget-migration.mjs';
 const sum=rows=>rows.reduce((n,x)=>n+x.amount,0);
 const amount=value=>Number.isSafeInteger(value)&&value>=0;
 const month=value=>typeof value==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 const day=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)
     &&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 const keyFor=value=>String(value||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase();
-const list=(source)=>Array.isArray(source)?source:Object.entries(source||{}).map(([key,value])=>
-    typeof value==='object'&&value!==null?{key,...value}:{key,amount:value});
-
 function migratePlanning(book){
     const plan=book.planning;
     if(!plan)return;
-    const remaining=plan.decemberRemaining;
-    if(remaining&&typeof remaining==='object'){
-        const {period,month:periodMonth,asOf,cutoffDate,budgets,categories,remainingByCategory,items,allocations,...entries}=remaining;
-        const periodFallback=period||periodMonth||(asOf||cutoffDate||book.metadata.cutoffDate).slice(0,7);
-        for(const item of list(budgets||categories||remainingByCategory||items||allocations||entries)){
-            if(!item||typeof item!=='object')continue;
-            const key=item.budgetId||item.seriesId||item.id||item.category||item.name||item.key;
-            const sourceDate=item.remainingPlanAsOf||item.asOf||asOf||cutoffDate||book.metadata.cutoffDate;
-            const period=item.period||item.month||periodFallback;
-            const ideal=item.remainingIdeal??item.idealRemaining??item.ideal??item.min??item.available??item.remaining??item.amount;
-            const max=item.remainingMax??item.maxRemaining??item.max??ideal;
-            if(!key||!day(sourceDate)||!month(period)||!amount(ideal)||!amount(max)||max<ideal)continue;
-            const similar=book.budgets.filter(b=>[b.id,b.seriesId,b.category,b.name].some(x=>keyFor(x)===keyFor(key)));
-            let target=similar.find(b=>b.period===period);
-            const id='legacy-remaining:'+period+':'+key;
-            target??=book.budgets.find(b=>b.id===id);
-            if(target?.remainingPlanAsOf||target?.legacyRemainingApplied)continue;
-            if(!target){
-                const prior=similar.filter(b=>b.period<period&&!b.oneOff&&!b.monthOverride).sort((a,b)=>b.period.localeCompare(a.period))[0];
-                target={id,seriesId:prior?.seriesId||prior?.id||item.seriesId||key,name:item.name||item.category||prior?.name||key,
-                    period,oneOff:true,monthOverride:true,protected:item.protected??prior?.protected??true,
-                    amount:0,monthlyAmount:prior?.monthlyAmount??prior?.amount??0,spent:0};
-                book.budgets.push(target);
-            }
-            const beforeCutoff=E.spent({...book,transactions:book.transactions.filter(t=>t.date<sourceDate)},target);
-            Object.assign(target,{
-                remainingPlanAsOf:sourceDate,remainingIdeal:ideal,remainingMax:max,
-                spentAtPlan:item.spentAtPlan??beforeCutoff,legacyRemainingApplied:true
-            });
-            if(amount(item.monthlyIdeal??item.monthlyTotal))target.monthlyAmount=item.monthlyIdeal??item.monthlyTotal;
-            if(amount(item.monthlyMax)&&(target.monthlyAmount??0)<=item.monthlyMax)target.monthlyMax??=item.monthlyMax;
-        }
-    }
     const savings=plan.savings;
     if(savings&&typeof savings==='object'){
         const start=savings.startDate||savings.fromMonth||savings.month;
@@ -77,6 +42,7 @@ export function migrate(book){
     const flags=next.planning||{};
     E.validate(next);
     migratePlanning(next);
+    migrateBudgets(next);
     const inferred=new Set(Array.isArray(flags.reconciliationTransferIds)?flags.reconciliationTransferIds:[]);
     for(const account of next.accounts||[]){
         const entry=flags.accountBalancesConfirmed?.[account.id];

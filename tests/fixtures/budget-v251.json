@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "metadata": {
+    "id": "demo-fiction",
+    "cutoffDate": "2026-12-01",
+    "currency": "PYG",
+    "timezone": "America/Asuncion"
+  },
+  "settings": {
+    "darkMode": false,
+    "safetyBuffer": 0
+  },
+  "accounts": [
+    {
+      "id": "demo",
+      "name": "Cuenta principal ficticia",
+      "openingBalance": 300000,
+      "favorite": true
+    },
+    {
+      "id": "other",
+      "name": "Cuenta secundaria ficticia",
+      "openingBalance": 20000
+    },
+    {
+      "id": "hidden",
+      "name": "Caja ficticia",
+      "openingBalance": 0,
+      "showOnHome": false
+    }
+  ],
+  "incomes": {
+    "fixed": [],
+    "scheduled": [
+      {
+        "id": "salary",
+        "date": "2026-12-14",
+        "name": "Sueldo ficticio",
+        "amount": 100000
+      }
+    ],
+    "salaryChanges": [],
+    "variableRecurring": {}
+  },
+  "recurringExpenses": [],
+  "loans": [],
+  "cards": [],
+  "obligations": [],
+  "subscriptions": [],
+  "budgets": [
+    {
+      "id": "daily",
+      "period": "2026-12",
+      "name": "Cotidiano",
+      "amount": 50000,
+      "maxAmount": 65000,
+      "protected": true,
+      "components": [
+        "Alimentación",
+        "Farmacia"
+      ]
+    },
+    {
+      "id": "legacy-remaining:2026-12:Alimentación",
+      "period": "2026-12",
+      "name": "Alimentación",
+      "amount": 30000,
+      "protected": true,
+      "legacyRemainingApplied": true,
+      "remainingPlanAsOf": "2026-12-01",
+      "remainingIdeal": 15000,
+      "spentAtPlan": 0
+    },
+    {
+      "id": "legacy-remaining:2026-12:Farmacia",
+      "period": "2026-12",
+      "name": "Farmacia",
+      "amount": 20000,
+      "protected": true
+    },
+    {
+      "id": "planned",
+      "period": "2026-12",
+      "name": "Ocio",
+      "amount": 7000,
+      "protected": true
+    },
+    {
+      "id": "holiday",
+      "period": "2026-12",
+      "name": "Navidad",
+      "amount": 23000,
+      "oneOff": true,
+      "protected": true
+    }
+  ],
+  "goals": [],
+  "reserves": [
+    {
+      "id": "r",
+      "targetId": "objective",
+      "amount": 12000,
+      "name": "Reserva ficticia"
+    }
+  ],
+  "transactions": [
+    {
+      "id": "Compra previa",
+      "type": "expense",
+      "description": "Compra previa ficticio",
+      "accountId": "demo",
+      "date": "2026-12-06",
+      "budgetId": "legacy-remaining:2026-12:Alimentación",
+      "amount": 8000,
+      "createdAt": "2026-12-06T12:00:00-03:00"
+    },
+    {
+      "id": "Compra anterior",
+      "type": "expense",
+      "description": "Compra anterior ficticio",
+      "accountId": "demo",
+      "date": "2026-12-07",
+      "budgetId": "daily",
+      "amount": 3000,
+      "createdAt": "2026-12-07T11:00:00-03:00"
+    },
+    {
+      "id": "Compra posterior",
+      "type": "expense",
+      "description": "Compra posterior ficticio",
+      "accountId": "demo",
+      "date": "2026-12-07",
+      "budgetId": "legacy-remaining:2026-12:Farmacia",
+      "amount": 5000,
+      "createdAt": "2026-12-07T13:00:00-03:00"
+    }
+  ],
+  "categories": [
+    "Alimentación",
+    "Transporte",
+    "Otros"
+  ],
+  "projection": {},
+  "pending": [],
+  "promotions": [],
+  "planning": {
+    "asOf": "2026-12-07T12:00:00-03:00",
+    "decemberRemaining": {
+      "dailyIdeal": 30000,
+      "dailyMax": 45000,
+      "holidayIdeal": 18000,
+      "holidayMax": 20000,
+      "categories": {
+        "Alimentación": {
+          "ideal": 15000,
+          "max": 20000
+        },
+        "Farmacia": {
+          "ideal": 8000,
+          "max": 11000
+        },
+        "planned": {
+          "ideal": 4000,
+          "max": 7000
+        }
+      }
+    }
+  }
+}

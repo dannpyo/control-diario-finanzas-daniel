@@ -45,7 +45,7 @@ def run(browser,url,site,output):
     for name in asset_list():
         shutil.copy(ROOT/name,site/name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':15'))&&!keys.some(k=>k.endsWith(':12')))")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':16'))&&!keys.some(k=>k.endsWith(':12')))")
     ctx.set_offline(True)
     page.reload()
     balance(page,1084000)
@@ -64,7 +64,7 @@ def run(browser,url,site,output):
     balance(page,1084000)
     click(page,"spending-details")
     expect(page.locator("#modal .row").filter(has_text="Gastado hoy")).to_contain_text("4.000")
-    submit(page)
+    page.locator("#close").click()
     page.get_by_text("Movimientos recientes",exact=True).click()
     click(page,"tx-edit","compra")
     page.locator("#f-amount").fill("10450")
@@ -82,7 +82,7 @@ def run(browser,url,site,output):
     balance(page,1077550)
     click(page,"spending-details")
     expect(page.locator("#modal .row").filter(has_text="Gastado hoy")).to_contain_text("10.450")
-    submit(page)
+    page.locator("#close").click()
     page.get_by_text("Movimientos recientes",exact=True).click()
     click(page,"tx-revert","compra")
     submit(page)
@@ -174,7 +174,7 @@ def run(browser,url,site,output):
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     click(page,"spending-details")
     expect(page.locator("#modal .row").filter(has_text="Gastado hoy")).to_contain_text("0 ₲")
-    submit(page)
+    page.locator("#close").click()
     assert not errors,errors
     ctx.close()
 
