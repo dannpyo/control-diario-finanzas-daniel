@@ -98,48 +98,141 @@ export function historicalPayment(book, obligation, fields) {
     return next;
 }
 
-export const editable = t => t && !t.voided && !t.historical && !t.adjustment && !t.salaryBatchId && !t.settlementBatchId && !t.reconciliationOnly && !t.goalPurchaseId;
-const cardSensitive = t => t.cardAction || t.promotionId || t.promoAction || t.subscriptionId || t.debitCardId;
+export const editable = t => t && !t.voided && !t.historical && !t.adjustment && !t.reconciliationOnly
+    && t.cardAction!=='ledger_adjustment' && t.verificationStatus!=='inferred_not_confirmed';
+const cardSensitive = t => t.cardAction || t.promotionId || t.promoAction || t.subscriptionId || t.debitCardId
+    || t.salaryBatchId || t.settlementBatchId || t.goalPurchaseId;
 
-export function editMovement(book, id, patch) {
-    const index = book.transactions.findIndex(t => t.id === id);
-    const original = book.transactions[index];
-    if (!editable(original)) throw Error('Este movimiento no admite edición');
-    const next = structuredClone(book);
-    const candidate = {...original};
-    for (const key of ['description','category','budgetId']) if (Object.hasOwn(patch,key)) candidate[key] = patch[key];
-    if(candidate.category!==original.category)candidate.originalCategory=original.originalCategory??original.category??null;
-    const accounting = ['date','amount','paymentMethod','accountId','toAccountId','obligationId'];
-    const changesLedger = accounting.some(key => Object.hasOwn(patch,key) && original[key] !== patch[key]);
-    if (changesLedger) {
-        if (cardSensitive(original) || original.affectsBalance === false
-            || book.transactions.some(t => !t.voided && t.purchaseId === id)) {
-            throw Error('La fecha, importe, cuenta y medio están protegidos por vínculos contables');
+const descriptive=['description','category','budgetId'];
+const accounting=['date','amount','paymentMethod','accountId','toAccountId','obligationId'];
+const same=(a,b)=> (a??null)===(b??null);
+
+export function editFields(t) {
+    if(!editable(t))return [];
+    if(t.salaryBatchId)return ['date','amount','accountId'];
+    if(t.settlementBatchId)return ['date','accountId'];
+    if(t.goalPurchaseId)return t.cardAction==='purchase'?[]:['accountId'];
+    if(t.cardAction==='refund'||t.promoAction==='refund')return ['date','amount',...(t.refundDestination==='bank'&&!t.debitCardId?['accountId']:[])];
+    if(t.promotionId||t.promoAction)return t.cardAction||t.debitCardId?[]:['accountId'];
+    if(t.cardAction==='purchase')return ['date','amount'];
+    if(t.cardAction==='payment')return ['date','amount','accountId'];
+    if(t.debitCardId)return ['date','amount'];
+    if(t.subscriptionId)return ['date','amount','accountId','paymentMethod'];
+    if(t.affectsBalance===false)return [];
+    return accounting.filter(k=>(k!=='toAccountId'||t.type==='transfer')&&(k!=='obligationId'||t.type==='expense'));
+}
+
+function checkAccountHistory(book,next,entries){
+    const ids=new Set(entries.flatMap(t=>[t.accountId,t.toAccountId]).filter(Boolean));
+    for(const id of ids){
+        const changedDates=entries.filter(t=>t.accountId===id||t.toAccountId===id).map(t=>t.date).sort();
+        const dates=[...new Set(E.active(next).concat(E.active(book)).filter(t=>(t.accountId===id||t.toAccountId===id)&&t.date>=changedDates[0]).map(t=>t.date))];
+        for(const d of dates){
+            const after=E.accountBalance(next,id,d);
+            if(after<0&&after<E.accountBalance(book,id,d))throw Error('La corrección deja una cuenta con saldo insuficiente en '+d);
         }
-        for (const key of accounting) if (Object.hasOwn(patch,key)) candidate[key] = patch[key];
-        if (candidate.date > E.today()) throw Error('La fecha efectiva no puede ser futura');
-        if (candidate.obligationId !== original.obligationId) {
-            delete candidate.parentObligationId;
-            if (candidate.obligationId?.startsWith('card-cycle:')
-                || book.cards.some(c => c.id === candidate.obligationId)) throw Error('Usá el flujo de pago de tarjeta');
-        }
-        next.transactions.splice(index,1);
-        E.addMovement(next,candidate);
-        const corrected = next.transactions.pop();
-        if (corrected.cardAction) throw Error('Usá el flujo de pago de tarjeta');
-        next.transactions.splice(index,0,corrected);
-        for (const accountId of new Set([original.accountId,original.toAccountId,corrected.accountId,corrected.toAccountId].filter(Boolean))) {
-            const before=E.accountBalance(book,accountId);
-            const after=E.accountBalance(next,accountId);
-            if (after<0 && after<before) throw Error('La corrección deja una cuenta con saldo insuficiente');
-        }
-    } else {
-        next.transactions[index] = candidate;
     }
-    const before = {...original};
-    delete before.edits;
-    next.transactions[index].edits = [...(original.edits || []), {at:new Date().toISOString(), before}];
-    return next;
+}
+
+function checkLinks(book,next,entries){
+    for(const t of entries){
+        if(t.cardAction==='purchase'){
+            const reimbursements=next.transactions.filter(r=>!r.voided&&!r.historical&&r.purchaseId===t.id);
+            if(reimbursements.some(r=>r.date<t.date)||reimbursements.reduce((n,r)=>n+r.amount,0)>t.amount)
+                throw Error('La corrección es incompatible con reintegros ya registrados');
+        }
+        if(t.salaryBatchId){
+            const batch=next.transactions.filter(r=>!r.voided&&r.salaryBatchId===t.salaryBatchId);
+            const income=batch.find(r=>r.type==='income');
+            const debits=batch.filter(r=>r.type==='expense');
+            if(!income||income.amount<debits.reduce((n,r)=>n+r.amount,0)
+                ||debits.some(r=>r.accountId!==income.accountId||r.date!==income.date))throw Error('El lote salarial quedaría descuadrado');
+        }
+    }
+    const impacted=new Set(entries.flatMap(t=>[t.cardId]).filter(Boolean));
+    for(const id of impacted){
+        const card=book.cards.find(c=>c.id===id);
+        const before=E.cardLedger(book,card),after=E.cardLedger(next,card);
+        if(after.limitUsed>Math.max(before.limitUsed,card.creditLimit??Infinity))throw Error('La corrección excede el límite de la tarjeta');
+        if(after.credit>before.credit)throw Error('La corrección deja un pago registrado por encima de la deuda del ciclo');
+    }
+}
+
+function replaceMovements(book,changes,{undo=false,undoOf}={}){
+    const next=structuredClone(book),ids=new Set(changes.map(x=>x.before.id));
+    next.transactions=next.transactions.filter(t=>!ids.has(t.id));
+    const checked=new Map();
+    for(const {before,after} of changes){
+        const changed=accounting.filter(k=>!same(before[k],after[k]));
+        const t={...after};
+        if(changed.length){
+            if(!validDay(t.date)||t.date>E.today()||t.date<book.metadata.cutoffDate||!isAmount(t.amount)||!t.amount)
+                throw Error('Fecha o importe de la corrección inválidos');
+            if(t.salaryBatchId&&t.date.slice(0,7)!==before.date.slice(0,7))
+                throw Error('Seleccioná una fecha del mismo mes para conservar las retenciones vinculadas');
+            if(t.cardAction==='purchase'&&book.cards.find(c=>c.id===t.cardId)?.statements?.some(st=>st.cycle===before.cardCycle))
+                throw Error('El ciclo tiene un extracto conciliado. Corregí el cargo mediante un ajuste o reintegro');
+            if(t.parentObligationId&&t.obligationId!==before.obligationId)delete t.parentObligationId;
+            if(!before.cardAction&&(t.obligationId?.startsWith('card-cycle:')||book.cards.some(c=>c.id===t.obligationId)))
+                throw Error('Usá el flujo de pago de tarjeta');
+            if(t.cardAction==='payment'&&t.obligationId===t.cardId&&!book.obligations.some(o=>o.id===t.cardId)){
+                // Opening balance may have no payable record.
+                if(E.cardLedger(next,book.cards.find(c=>c.id===t.cardId)).oldDebt<t.amount)throw Error('Pago superior al saldo anterior');
+                next.transactions.push(t);
+            }else{
+                // Revalidate the original instrument, links and limits with the corrected values.
+                E.addMovement(next,t);
+            }
+            const posted=next.transactions.at(-1);
+            if(posted.cardId!==t.cardId||posted.cardAction!==t.cardAction)
+                throw Error('La corrección cambiaría el instrumento contable');
+            checked.set(t.id,posted);
+        }else{
+            next.transactions.push(t);
+            checked.set(t.id,t);
+        }
+    }
+    const at=new Date().toISOString(), correctionId=E.uid();
+    next.transactions=book.transactions.map(t=>{
+        const changed=checked.get(t.id);
+        if(!changed)return t;
+        const {edits,...before}=t;
+        return {...changed,edits:[...(edits||[]),{at,before,correctionId,...(undo?{undoOf}:{} )}]};
+    });
+    checkAccountHistory(book,next,changes.flatMap(x=>[x.before,x.after]));
+    checkLinks(book,next,[...checked.values()]);
+    return E.validate(next);
+}
+
+export function editMovement(book,id,patch,{confirmLinks=false}={}){
+    const original=book.transactions.find(t=>t.id===id);
+    if(!editable(original))throw Error('Este movimiento no admite edición');
+    const candidate={...original};
+    for(const k of [...descriptive,...accounting])if(Object.hasOwn(patch,k))candidate[k]=patch[k];
+    if(candidate.category!==original.category)candidate.originalCategory=original.originalCategory??original.category??null;
+    const changed=accounting.filter(k=>!same(original[k],candidate[k]));
+    if(!changed.length&&descriptive.every(k=>same(candidate[k],original[k])))return book;
+    if(changed.some(k=>!editFields(original).includes(k))||changed.length&&cardSensitive(original)&&!confirmLinks)
+        throw Error('Los campos contables están protegidos por los vínculos de esta operación');
+    const changes=[{before:original,after:candidate}];
+    const batchKey=original.salaryBatchId?'salaryBatchId':original.settlementBatchId?'settlementBatchId':null;
+    if(batchKey&&(changed.includes('date')||changed.includes('accountId'))){
+        for(const t of book.transactions.filter(t=>t.id!==id&&!t.voided&&t[batchKey]===original[batchKey])){
+            if(!editable(t))throw Error('La corrección requiere un lote íntegro');
+            changes.push({before:t,after:{...t,date:candidate.date,accountId:candidate.accountId}});
+        }
+    }
+    if(batchKey==='salaryBatchId')changes.sort((a,b)=>Number(b.after.type==='income')-Number(a.after.type==='income'));
+    return replaceMovements(book,changes);
+}
+
+export function undoMovementEdit(book,id){
+    const source=book.transactions.find(t=>t.id===id), last=source?.edits?.at(-1);
+    if(!editable(source)||!last?.before||last.undoOf)throw Error('No hay una corrección pendiente de revertir');
+    const group=last.correctionId?book.transactions.filter(t=>t.edits?.some(e=>e.correctionId===last.correctionId)):[source];
+    if(group.some(t=>!editable(t)||t.edits.at(-1).correctionId!==last.correctionId))throw Error('Hubo otra corrección en este lote');
+    return replaceMovements(book,group.map(t=>({before:t,after:{...t.edits.at(-1).before}}))
+        .sort((a,b)=>Number(b.after.type==='income')-Number(a.after.type==='income')),{undo:true,undoOf:last.correctionId||last.at});
 }
 
 export function paymentCandidates(book, obligation) {

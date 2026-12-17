@@ -104,7 +104,7 @@ def run(browser, url, site, screenshots):
     for filename in asset_list():
         shutil.copy2(ROOT / filename, site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys => keys.some(k => k.endsWith(':14')) && !keys.some(k => k.endsWith(':5')))")
+    wait_for(page, "caches.keys().then(keys => keys.some(k => k.endsWith(':15')) && !keys.some(k => k.endsWith(':5')))")
     context.set_offline(True)
     page.reload()
     expect(page.locator("header")).to_contain_text("V2.5")
@@ -141,6 +141,8 @@ def run(browser, url, site, screenshots):
     click(page, "tab", "Movimientos")
     click(page, "tx-edit", "actual")
     page.locator("#f-description").fill("Factura revisada ficticia")
+    page.locator("#submit").click()
+    expect(page.locator("#tx-impact")).to_contain_text("Vista previa del impacto")
     submit(page)
     expect(page.locator("main")).to_contain_text("Factura revisada ficticia")
     click(page, "tab", "Inicio")

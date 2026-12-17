@@ -293,10 +293,10 @@ function coverWithReserves(s,entries,reserves){
     return {held,covered};
 }
 
-export function overview(s,d=today()){
+export function overview(s,d=today(),{horizon}={}){
     d=d<s.metadata.cutoffDate?s.metadata.cutoffDate:d;
     const future=incomes(s,d,addDays(d,62)),next=future[0],nextLater=future.find(i=>i.date>d);
-    const h=nextLater?addDays(nextLater.date,-1):addDays(d,30);
+    const h=horizon??(nextLater?addDays(nextLater.date,-1):addDays(d,30));
     const obs=obligations(s,h),bs=budgetView(s,d);
     const essentials=obs.filter(o=>o.essential&&o.collectionMode!=='salary_withheld_at_credit'&&o.dueDate&&o.dueDate<=h);
     const goals=goalCommitments(s,h);
@@ -459,7 +459,7 @@ export function undo(s,id){let t=s.transactions.find(t=>t.id===id&&!t.historical
     for(const entry of group)entry.voided=true;
     return s;
 }
-if(t.adjustment)throw Error('Registrá una nueva conciliación para corregir este ajuste');if(t.salaryBatchId){for(const entry of s.transactions.filter(x=>x.salaryBatchId===t.salaryBatchId))entry.voided=true;return s}if((t.promoAction==='purchase'||t.debitCardId&&t.type==='expense')&&s.transactions.some(x=>!x.voided&&!x.historical&&x.purchaseId===id))throw Error('Anulá primero el reintegro vinculado');if(t.cardAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&(x.purchaseId===id||x.cardAction==='payment'&&x.cardId===t.cardId)))throw Error('Anulá primero los pagos o reintegros vinculados');t.voided=true;return s}
+if(t.adjustment||t.reconciliationOnly||t.cardAction==='ledger_adjustment'||t.verificationStatus==='inferred_not_confirmed')throw Error('Registrá una nueva conciliación para corregir este ajuste');if(t.salaryBatchId){for(const entry of s.transactions.filter(x=>x.salaryBatchId===t.salaryBatchId))entry.voided=true;return s}if((t.promoAction==='purchase'||t.debitCardId&&t.type==='expense')&&s.transactions.some(x=>!x.voided&&!x.historical&&x.purchaseId===id))throw Error('Anulá primero el reintegro vinculado');if(t.cardAction==='purchase'&&s.transactions.some(x=>!x.voided&&!x.historical&&(x.purchaseId===id||x.cardAction==='payment'&&x.cardId===t.cardId)))throw Error('Anulá primero los pagos o reintegros vinculados');t.voided=true;return s}
 export function importState(current,incoming){validate(incoming);if(JSON.stringify(current)===JSON.stringify(incoming))return current;return structuredClone(incoming)}
 
 export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='base'}={}){

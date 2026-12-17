@@ -157,3 +157,13 @@ Elegí si el banco ocupa la línea por el total financiado o solo por el capital
 Al migrar `planning.decemberRemaining`, la aplicación usa el mes y la fecha de corte del plan, con la fecha de corte del respaldo como valor predeterminado. Acepta filas por presupuesto o categoría con importes restantes ideales y máximos. El consumo ya registrado se suma al límite mensual y el consumo desde el corte reduce el disponible. Se conservan los identificadores, las asignaciones protegidas y los planes recurrentes. Los campos desconocidos quedan disponibles en el respaldo privado. Revisá la vista previa antes de importar y exportá ambos respaldos desde tu copia local.
 
 Los importes de crédito y liquidez son estimaciones sujetas al extracto y a las condiciones del banco. Los cambios en condiciones de una compra ya asentada se registran mediante la anulación de sus movimientos vinculados y la confirmación de una compra corregida.
+
+### Correcciones de movimientos y gasto cotidiano
+
+**Editar movimiento** está disponible en los movimientos recientes de Inicio, el historial, las cuentas, las tarjetas y **Presupuestos → Ver gastos**. **Ver impacto** calcula el efecto sobre los saldos, el presupuesto, los compromisos, las reservas, las tarjetas y la proyección a 30 días. **Confirmar corrección** guarda el cambio con el identificador original, los valores anteriores y la fecha. **Deshacer corrección** aplica una reversión validada y conserva ambas entradas del historial.
+
+Las correcciones vinculadas respetan el instrumento y la operación original. Los cambios de fecha o cuenta en lotes salariales o de liquidación se aplican al lote cuando corresponde. Se protege el importe contractual de promociones y compras financiadas. Para corregir esos términos, usá el flujo de la operación original con sus comprobantes. Los movimientos históricos y los de conciliación se conservan en el historial con su tratamiento contable.
+
+En **Inicio**, **Puedo gastar hoy** y **Me queda esta semana** muestran el espacio hasta el máximo del presupuesto cotidiano, limitado por la liquidez efectiva. Cada indicador abre el detalle del ideal, el máximo, los consumos y los fondos protegidos. La semana va de lunes a domingo en America/Asuncion. Si falta un cobro previsto, el cálculo usa 30 días y limita la asignación al mes en curso. El presupuesto sin consumir se redistribuye en los días restantes.
+
+Los gastos cotidianos se asignan primero al presupuesto vinculado y luego, si falta el vínculo, a la categoría coincidente. Los presupuestos de ahorro, emergencia y objetivos se protegen como asignaciones separadas. El cálculo actualiza los indicadores con cada operación y al detectar un cambio de fecha. Los importes negativos indican exceso o falta de liquidez.

@@ -1,3 +1,4 @@
+import {spendingPosition} from './daily-budget.mjs';
 import * as Plan from './planning.mjs';
 import {planningUI} from './planning-ui.mjs';
 import {reportUI} from './reports.mjs';
@@ -17,7 +18,7 @@ const tabs = [['Inicio','Inicio','home'],['Movimientos','Movimientos','activity'
 const date = () => E.today()<s.metadata.cutoffDate?s.metadata.cutoffDate:E.today();
 const actionIcons = {income:'plus',expense:'minus',transfer:'transfer',pay:'check','account-edit':'edit',
     'tx-edit':'edit',cardrefund:'plus',cardstatement:'calendar',cardfee:'minus',cardedit:'edit','account-reconcile':'check',export:'download'};
-const btn = (label,act,id='',cls='') => `<button class="${cls}" data-act="${act}" data-id="${esc(id)}">${actionIcons[act]?icon(actionIcons[act]):''}${esc(label)}</button>`;
+const btn = (label,act,id='',cls='') => `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}">${actionIcons[act]?icon(actionIcons[act]):''}${esc(label)}</button>`;
 const row = (name,value,sub='') => `<div class="row"><div>${esc(D(name))}${sub?`<br><small>${esc(D(sub))}</small>`:''}</div><div class="${typeof value==='string'&&value.includes('₲')&&!value.includes(' / ')?'num':'row-value'}">${esc(D(value))}</div></div>`;
 const card = (title,body) => `<section class="card"><h2>${esc(title)}</h2>${body}</section>`;
 const fld = (name,label,type='text',value='',extra='') => `<label for="f-${name}">${esc(label)}</label><input id="f-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
@@ -28,6 +29,29 @@ const accounts = (including=[]) => F.orderedAccounts(s.accounts).filter(a=>!a.ar
 const go = next => {tab=next;render();window.scrollTo(0,0);};
 const section = (label,html) => `<details class="card disclosure"><summary>${esc(label)}</summary>${html}</details>`;
 const summaryTile = (title,amount,help) => `<div class="summary-tile"><small>${esc(title)}</small><strong class="num">${M(amount)}</strong>${help?`<small>${esc(help)}</small>`:''}</div>`;
+
+function spendingCard(){
+    const x=spendingPosition(s,d);
+    const metric=(title,period)=>`<button type="button" data-act="spending-details" class="daily-metric daily-${period.tone}">
+        <span>${title}</span><strong class="num">${M(period.amount)}</strong>
+        <small>${period.tone==='bad'?'Exceso o déficit':period.tone==='warn'?'Por encima del ideal':'Dentro del ideal'}</small></button>`;
+    return '<section class="card daily-spending" aria-label="Gasto cotidiano">'
+        +metric('Puedo gastar hoy',x.today)+metric('Me queda esta semana',x.week)+'</section>';
+}
+function spendingBreakdown(){
+    const x=spendingPosition(s,d);
+    return row('Presupuesto ideal diario',M(x.today.ideal))+row('Presupuesto máximo diario',M(x.today.max))
+        +row('Presupuesto ideal semanal',M(x.week.ideal))+row('Presupuesto máximo semanal',M(x.week.max))
+        +row('Gastado hoy',M(x.today.spent))+row('Gastado esta semana',M(x.week.spent),'Lunes a domingo')
+        +row('Presupuesto cotidiano restante',M(x.budgetIdeal),'Al ideal · máximo restante '+M(x.budgetMax))
+        +row('Exceso por categoría',M(x.categoryExcess))+row('Liquidez para gasto cotidiano',M(x.liquidity))
+        +row('Próximo ingreso previsto',x.next||'Sin fecha','Los cobros previstos se excluyen del saldo actual')
+        +row('Días para distribuir',String(x.remainingDays),'Hasta '+D(x.through))
+        +(x.fallback?'<p>Sin un cobro previsto se utiliza un horizonte de 30 días.</p>':'')
+        +(x.monthLimited?'<p>La distribución se limita al presupuesto del mes actual.</p>':'')
+        +row('Obligaciones y objetivos próximos',M(x.commitments))+row('Respaldo de compras con tarjeta',M(x.cardReserve))
+        +row('Ahorro y otras partidas protegidas',M(x.otherBudgets))+row('Reservas asignadas',M(x.virtual))+row('Colchón de seguridad',M(x.buffer));
+}
 
 function dashboard(v) {
     const balance = `<section class="card hero">
@@ -56,7 +80,9 @@ function dashboard(v) {
         +btn('Ver tarjetas y promociones','cards')+E.cardAlerts(s,d).map(x=>`<p class="muted">${esc(D(s.settings.hideAmounts?x.replace(/[\d.,]+\s*₲/g,'•••• ₲'):x))}</p>`).join(''));
     const goals = section('Objetivos',s.goals.slice(0,3).map(g=>row(g.name,F.goalProgress(s,g).percent+' %')).join('')+btn('Ver objetivos','goals'));
     const tools = `<div class="actions">${btn('Planificación','tab','Planificación')}${btn('Informes','tab','Informes')}${btn('¿Qué debo pagar hoy?','recommend','','primary')}${btn('¿Puedo gastar este importe?','simulate')}</div>`;
-    return balance+homeAccounts+deficit+actions+commitments+income+budgets+cards+tools+goals
+    const recent=[...s.transactions].filter(t=>!t.historical&&!t.voided).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,3);
+    const recentView=recent.length?section('Movimientos recientes',recent.map(t=>workspace.transactionRow(t)).join('')+btn('Ver historial','tx-history')):'';
+    return spendingCard()+balance+homeAccounts+deficit+actions+recentView+commitments+income+budgets+cards+tools+goals
         +section('Cómo se calcula el disponible seguro',row('Compromisos esenciales',M(v.commitments))
         +row('Presupuestos protegidos',M(v.budgetReserve))+row('Reservas adicionales',M(v.virtual))+row('Respaldo de compras por fuera de compromisos',M(v.cardReserve))
         +row('Compromisos posteriores dentro de 30 días',M(later))+row('Saldo proyectado a 30 días',M(projected),'Incluye cobros previstos y asignaciones del plan')
@@ -121,8 +147,7 @@ if(tab==='Promociones'){h=promo.view()}
 if(tab==='Inicio') h=dashboard(v);
 if(tab==='Movimientos') h=card('Movimientos','<div class="actions">'+btn('Gasto','expense','','primary')+btn('Ingreso','income')+btn('Transferir','transfer')
     +'</div>'+[...s.transactions].reverse().map(t=>`<article class="entry">${workspace.transactionRow(t)}
-    <div class="actions">${F.editable(t)?btn('Editar','tx-edit',t.id):''}
-    ${!t.historical&&!t.voided&&!t.adjustment?btn(t.salaryBatchId?'Anular lote salarial':'Anular','undo',t.id):''}</div></article>`).join(''));
+    <div class="actions">${F.editable(t)?btn(t.salaryBatchId?'Anular lote salarial':'Anular','undo',t.id):''}</div></article>`).join(''));
 if(tab==='Obligaciones') h=workspace.obligationsView();
 if(tab==='Cuentas') h=workspace.accountsView();
 if(tab==='Datos pendientes') h=workspace.pendingView();
@@ -130,7 +155,7 @@ if(tab==='Respaldos') h=backupsView();
 if(tab==='Presupuestos'){const planned=v.budgets.reduce((n,b)=>n+Math.max(0,b.maxAmount-E.spent(s,b)),0);
 const jointly=Math.max(0,v.raw+v.budgetReserve);
 h=card('Presupuestos',row('Máximo restante de todos los presupuestos',M(planned))+row('Disponibilidad conjunta hasta próximo cobro',M(jointly))
-+row('Máximo sin financiar',M(Math.max(0,planned-jointly)))+v.budgets.map(b=>`<div class="row budget-${E.spent(s,b)>b.maxAmount?'over':E.spent(s,b)>b.idealAmount?'warn':'ok'}"><div>${esc(b.name)}<br><small>Ideal ${M(b.idealAmount)} · Máximo ${M(b.maxAmount)} · Consumido ${M(E.spent(s,b))} · ${E.spent(s,b)>b.maxAmount?'Por encima del máximo':E.spent(s,b)>b.idealAmount?'Entre ideal y máximo':'Dentro del ideal'} · Restante al máximo ${M(Math.max(0,b.maxAmount-E.spent(s,b)))} · Exceso ${M(Math.max(0,E.spent(s,b)-b.maxAmount))} · Por día hasta próximo cobro ${M(Math.floor(E.budgetLeft(s,b)/(Math.round((Date.parse(v.horizon)-Date.parse(d))/86400000)+1)))}</small><progress max="${b.amount||1}" value="${E.spent(s,b)}"></progress>${btn('Editar','budget',b.id)}</div><div class="num">${M(E.budgetLeft(s,b))}</div></div>`).join('')+btn('+ Presupuesto','newbudget'));h+=card('Reservas virtuales',s.reserves.filter(r=>!r.released).map(r=>row(r.name||r.targetId,M(E.effectiveReserve(s,r)))+btn('Liberar','release',r.id)).join('')||'<p>Sin reservas explícitas.</p>')}
++row('Máximo sin financiar',M(Math.max(0,planned-jointly)))+v.budgets.map(b=>`<div class="row budget-${E.spent(s,b)>b.maxAmount?'over':E.spent(s,b)>b.idealAmount?'warn':'ok'}"><div>${esc(b.name)}<br><small>Ideal ${M(b.idealAmount)} · Máximo ${M(b.maxAmount)} · Consumido ${M(E.spent(s,b))} · ${E.spent(s,b)>b.maxAmount?'Por encima del máximo':E.spent(s,b)>b.idealAmount?'Entre ideal y máximo':'Dentro del ideal'} · Restante al máximo ${M(Math.max(0,b.maxAmount-E.spent(s,b)))} · Exceso ${M(Math.max(0,E.spent(s,b)-b.maxAmount))} · Por día hasta próximo cobro ${M(Math.floor(E.budgetLeft(s,b)/(Math.round((Date.parse(v.horizon)-Date.parse(d))/86400000)+1)))}</small><progress max="${b.amount||1}" value="${E.spent(s,b)}"></progress>${btn('Editar','budget',b.id)}${btn('Ver gastos','budget-expenses',b.id)}</div><div class="num">${M(E.budgetLeft(s,b))}</div></div>`).join('')+btn('+ Presupuesto','newbudget'));h+=card('Reservas virtuales',s.reserves.filter(r=>!r.released).map(r=>row(r.name||r.targetId,M(E.effectiveReserve(s,r)))+btn('Liberar','release',r.id)).join('')||'<p>Sin reservas explícitas.</p>')}
 if(tab==='Más') h=moreView();
 if(tab==='Recomendaciones'){h=card('¿Qué debo pagar hoy?',`<p>Saldo ${M(v.balance)}. Protegé ${M(v.budgetReserve)} de presupuestos. Propuesta escalonada; los saldos son acumulativos. Recalculá después de cada pago.</p>`+E.recommend(s,d).map(o=>`<div class="row"><div><strong>${esc(o.name)}</strong><br><small>${esc(D(o.dueDate)||'Fecha a acordar')} · ${esc(o.action)}</small><p>${esc(o.reason)}</p><small>Saldo si se paga la sugerencia: ${M(o.after)}</small><div class="actions">${o.recommended>0&&!o.automatic?btn('Registrar sugerencia','payrec',o.id):''}${btn(o.automatic?'Confirmar débito real':'Registrar otro importe','pay',o.id)}${o.kind==='card_cycle'?'':btn('Reservar','reserve',o.id)+btn('Posponer','editob',o.id)}</div></div><div class="num">${M(o.recommended)}</div></div>`).join(''))}
 if(tab==='Deudas'){h=card('Préstamos',s.loans.map(l=>`<div class="row"><div><strong>${esc(l.name)}</strong><br><small>${esc(l.status==='refinanced'?'Cancelado por refinanciación':l.scheduleStatus?status(l.scheduleStatus):'Vigente')} · TAN ${esc(l.rateTan??'Sin dato')}%</small><br><small>${(l.paymentSchedule||[]).length} cuotas programadas de apertura</small><br>${btn('Actualizar','loan-edit',l.id)}${l.status==='refinanced'?'':btn('Añadir cuota','loan-schedule',l.id)}</div><div class="num">${l.outstandingPrincipal==null?'Capital a actualizar':M(l.outstandingPrincipal)}</div></div>`).join(''))+card('Tarjetas',s.cards.map(c=>{let o=s.obligations.find(o=>o.id===c.id);let rem=o?E.left(s,o):c.currentDebt;return row(c.name,rem==null?'Residuo a verificar':M(rem),o&&rem===0?'Liquidación registrada · verificar residuos':status(c.status))}).join(''))}
@@ -454,6 +479,16 @@ tab='Recomendaciones';render();return true});
     });
 }
 async function act(a,id){
+if(a==='tx-history'){go('Movimientos');return}
+if(a==='budget-expenses'){
+    const b=E.budgetView(s,d).find(x=>x.id===id);
+    if(!b)throw Error('No se encontró el presupuesto');
+    const tx=s.transactions.filter(t=>t.budgetId===id&&!t.voided&&t.type==='expense'&&t.cardAction!=='payment');
+    open('Gastos · '+b.name,tx.map(t=>workspace.transactionRow(t)).join('')||'<p>Sin movimientos vinculados.</p>',async()=>true,'Cerrar');
+    return;
+}
+if(a==='spending-details'){open('Gasto disponible',spendingBreakdown(),async()=>true,'Cerrar');return}
+
 if(a.startsWith('plan-'))return planner.action(a,id);
 if(a.startsWith('report-'))return reports.action(a);
 if(a==='wallet-filter'){walletFilter=id;render();document.querySelector(`[data-act="wallet-filter"][aria-pressed="true"]`)?.focus();return}
@@ -468,7 +503,7 @@ if(a==='debit-buy'){
     movement('expense',{account:instrument.accountId,debit:id});return;
 }
 if(a==='card-buy'){movement('expense',{card:id});return}
-if(a==='accounts'||a==='appearance'||a==='pending'||a==='tx-edit'||a.startsWith('loan-')||
+if(a==='accounts'||a==='appearance'||a==='pending'||a==='tx-edit'||a==='tx-revert'||a.startsWith('loan-')||
    /^(account-|ob-|goal-|sub-|calendar-|task-)/.test(a)) return workspace.action(a,id);
 if(a==='projection'){projectionDays=Number(id);render();return}if(a==='promos'){tab='Promociones';render();return}if(a==='promo-detail'&&tab==='Calendario'){tab='Promociones';render()}if(a.startsWith('promo-'))return promo.action(a,id);if(a==='cards'){selectedCard=selectedDebit=null;go('Tarjetas');return}if(['newcard','cardedit','cardstatement','promotion','cardrefund','cardalerts','cardfee'].includes(a)){cardAction(a,id);return}if(a==='tab'){if(id==='Tarjetas')selectedCard=selectedDebit=null;if(id==='Obligaciones')return workspace.action('ob-list');go(id);return}if(a==='expense'||a==='income'||a==='transfer'){movement(a,{account:id||undefined});return}if(a==='salary'){salary();return}if(a==='simulate'){comparePurchase();return}if(a==='recommend'||a==='debts'||a==='calendar'||a==='goals'||a==='expected'||a==='subscriptions'||a==='settings'){tab={recommend:'Recomendaciones',debts:'Deudas',calendar:'Calendario',goals:'Objetivos',expected:'Ingresos previstos',subscriptions:'Suscripciones',settings:'Configuración'}[a];render();return}if(a==='pay'||a==='payrec'){let o=getOb(id);if(o){const amount=a==='payrec'?(E.recommend(s,d).find(x=>x.id===id)?.recommended??0):o.remaining;if(amount)movement('expense',{ob:id,amount,name:o.name})}return}if(a==='receive'){
     const i=pendingIncome().find(x=>x.id===id);
@@ -573,3 +608,8 @@ try {
 } catch(error) {
     $('app').textContent = 'No se pudo abrir el almacenamiento local: ' + error.message;
 }
+
+const refreshDate=()=>{if(s&&date()!==d)render();};
+setInterval(refreshDate,15000);
+window.addEventListener('focus',refreshDate);
+document.addEventListener('visibilitychange',refreshDate);

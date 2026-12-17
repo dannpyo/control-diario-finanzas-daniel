@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -30,10 +31,11 @@ def run(browser,url,site,output):
     book["metadata"]["cutoffDate"]=today
     book["accounts"].append({"id":"caja","name":"Caja ficticia","openingBalance":88000,"favorite":True})
     book["accounts"][0]["favorite"]=True
-    book["transactions"]=[{"id":"compra","amount":4000,"type":"expense","accountId":"demo","date":today,"category":"Alimentación"},
+    book["transactions"]=[{"id":"compra","amount":4000,"type":"expense","accountId":"demo","date":today,"category":"Alimentación","budgetId":"cotidiano"},
                           {"id":"anterior","type":"expense","amount":3000,"cardId":"fiction-card","cardAction":"purchase",
                            "affectsBalance":False,"reconciliationOnly":True,"cardCycle":today[:7],"date":today,"cardDueDate":today}]
     book["incomes"]["scheduled"]=[{"id":"turnos","name":"Turnos ficticios","amount":20000,"date":today}]
+    book["budgets"]=[{"id":"cotidiano","name":"Alimentación","amount":90000,"maxAmount":120000,"period":today[:7],"protected":True}]
     book["goals"]=[{"id":"res","name":"Objetivo reservado ficticio","private":True,"amount":55555}]
     book["planning"]={"version":1,"unknownExtension":{"preserve":True}}
     upload(page,"#import",book)
@@ -43,7 +45,7 @@ def run(browser,url,site,output):
     for name in asset_list():
         shutil.copy(ROOT/name,site/name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':14'))&&!keys.some(k=>k.endsWith(':12')))")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':15'))&&!keys.some(k=>k.endsWith(':12')))")
     ctx.set_offline(True)
     page.reload()
     balance(page,1084000)
@@ -60,11 +62,37 @@ def run(browser,url,site,output):
     expect(page.locator("main")).to_contain_text("18.000")
     click(page,"tab","Inicio")
     balance(page,1084000)
+    click(page,"spending-details")
+    expect(page.locator("#modal .row").filter(has_text="Gastado hoy")).to_contain_text("4.000")
+    submit(page)
+    page.get_by_text("Movimientos recientes",exact=True).click()
+    click(page,"tx-edit","compra")
+    page.locator("#f-amount").fill("10450")
+    page.locator("#f-category").select_option("Otros")
+    page.locator("#submit").click()
+    expect(page.locator("#tx-impact")).to_contain_text("10.450")
+    expect(page.locator("#tx-impact")).to_contain_text("-6.450")
+    page.locator("#close").click()
+    balance(page,1084000)
+    click(page,"tx-edit","compra")
+    page.locator("#f-amount").fill("10450")
+    page.locator("#f-category").select_option("Otros")
+    page.locator("#submit").click()
+    submit(page)
+    balance(page,1077550)
+    click(page,"spending-details")
+    expect(page.locator("#modal .row").filter(has_text="Gastado hoy")).to_contain_text("10.450")
+    submit(page)
+    page.get_by_text("Movimientos recientes",exact=True).click()
+    click(page,"tx-revert","compra")
+    submit(page)
+    balance(page,1084000)
     for width in (320,390,1280):
         page.set_viewport_size({"width":width,"height":850})
         check_layout(page,"Inicio",width)
     page.set_viewport_size({"width":390,"height":850})
     if output:
+        page.evaluate("window.scrollTo(0,0)")
         page.screenshot(path=output/"inicio-movil.png")
     click(page,"tab","Planificación")
     check_layout(page,"Planificación",390)
@@ -140,6 +168,13 @@ def run(browser,url,site,output):
     assert "53.001" not in page.locator("#report-preview").inner_text()
     if output:
         shutil.copy(pdf,output/"informe-ficticio.pdf")
+    click(page,"tab","Inicio")
+    tomorrow=datetime.fromisoformat(today).replace(hour=12,tzinfo=timezone.utc)+timedelta(days=1)
+    page.clock.set_fixed_time(tomorrow)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    click(page,"spending-details")
+    expect(page.locator("#modal .row").filter(has_text="Gastado hoy")).to_contain_text("0 ₲")
+    submit(page)
     assert not errors,errors
     ctx.close()
 
@@ -164,4 +199,4 @@ if __name__=="__main__":
             finally:
                 browser.close()
                 server.shutdown()
-    print("V2.5: migración, simulación, compra mixta, reimportación y PDF offline verificados.")
+    print("V2.5: migración, edición y reversión, gasto cotidiano, financiación y PDF offline verificados.")

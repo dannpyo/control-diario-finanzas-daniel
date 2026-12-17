@@ -406,3 +406,13 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
 .budget-ok progress {accent-color:#15805f}
 .budget-warn progress {accent-color:#a26209}
 .budget-over progress {accent-color:#c33333}
+
+.daily-spending {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:9px}
+.daily-metric {display:grid;align-content:center;justify-content:start;min-height:64px;text-align:start;gap:2px;min-width:0;padding:8px 10px}
+.daily-metric > span {font-size:.75em;font-weight:750;text-transform:uppercase}
+.daily-metric > strong {font-size:clamp(1rem,4.7vw,1.52rem);line-height:1.18;white-space:normal;overflow-wrap:anywhere}
+.daily-metric > small {font-size:.72em}
+.daily-ok {background:#e3f4e9;color:#07513e;border-color:#92c7ad}
+.daily-warn {background:#fff2cb;color:#624400;border-color:#c5982c}
+.daily-bad {background:#fbe5e3;color:#80261f;border-color:#cd8b83}
+.tx-row-actions {margin:3px 0 8px}

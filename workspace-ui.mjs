@@ -49,11 +49,19 @@ export function createWorkspaceUI(ctx) {
             : accountCard(a,true)).join('')}</div>`;
     }
 
+    let editInputs;
+    function dialogInputs(){
+        editInputs?.abort();
+        editInputs=new AbortController();
+        return editInputs.signal;
+    }
+
     function transactionRow(t, id) {
         const income = t.type === 'income' || t.type === 'transfer' && t.toAccountId === id;
         const detail = [D(t.date), t.historical?'Histórico':t.voided?'Anulado':t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed'?'Ruta por verificar':t.adjustment?'Conciliación':
             t.type==='transfer'?'Transferencia':t.cardAction==='payment'?'Pago de tarjeta':t.category].filter(Boolean).join(' · ');
-        return row(t.description || t.name || 'Movimiento',(income?'+':'−')+M(t.amount),detail)+(t.type==='transfer'&&!t.voided&&(t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed')?btn('Verificar ruta','plan-route',t.id):'');
+        return row(t.description || t.name || 'Movimiento',(income?'+':'−')+M(t.amount),detail)+(F.editable(t)?'<div class="actions tx-row-actions">'+btn('Editar movimiento','tx-edit',t.id)
+            +(t.edits?.length&&!t.edits.at(-1).undoOf?btn('Deshacer corrección','tx-revert',t.id):'')+'</div>':'')+(t.type==='transfer'&&!t.voided&&(t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed')?btn('Verificar ruta','plan-route',t.id):'');
     }
 
     function accountsView() {
@@ -392,6 +400,12 @@ export function createWorkspaceUI(ctx) {
             }
         }
         if (a==='tx-edit') editTransaction(s.transactions.find(t=>t.id===id));
+        if (a==='tx-revert') {
+            const preview=F.undoMovementEdit(s,id);
+            open('Deshacer última corrección',movementImpact(s,preview,id),async()=>{
+                await commit(F.undoMovementEdit(state(),id));return true;
+            },'Confirmar reversión');
+        }
         if (a==='goal-edit') editGoal(s.goals.find(g=>g.id===id));
         if (a==='goal-complete') await update(next=>{next.goals.find(g=>g.id===id).status='completed';});
         if (a==='goal-release' && confirm('¿Liberar el importe reservado para este objetivo?')) {
@@ -427,34 +441,85 @@ export function createWorkspaceUI(ctx) {
         else book.obligations[index]=changed;
     }
 
+    function movementImpact(before,after,id){
+        const d=day(),old=E.overview(before,d),updated=E.overview(after,d);
+        const affected=before.accounts.filter(a=>E.accountBalance(before,a.id)!==E.accountBalance(after,a.id));
+        const from=before.transactions.find(t=>t.id===id),to=after.transactions.find(t=>t.id===id);
+        const affectedBudgets=new Map([...E.budgetView(before,from.date),...E.budgetView(after,to.date)].filter(b=>[from.budgetId,to.budgetId].includes(b.id)).map(b=>[b.id,b]));
+        const comparison=(name,a,b)=>row(name,M(b),'Anterior '+M(a)+' · variación '+M(b-a));
+        const cardChanges=before.cards.filter(c=>E.cardLedger(before,c).debt!==E.cardLedger(after,c).debt);
+        const changes=after.transactions.filter(t=>t.edits?.at(-1)?.correctionId===to.edits?.at(-1)?.correctionId&&to.edits?.at(-1)?.correctionId);
+        return '<h3>Vista previa del impacto</h3>'
+            +(changes.length>1?'<p>Se corregirán '+changes.length+' movimientos en el mismo lote.</p>':'')
+            +comparison('Importe del movimiento',from.amount,to.amount)
+            +comparison('Saldo consolidado',old.balance,updated.balance)+comparison('Disponible seguro',old.raw,updated.raw)
+            +comparison('Compromisos protegidos',old.commitments,updated.commitments)
+            +comparison('Presupuestos protegidos',old.budgetReserve,updated.budgetReserve)
+            +comparison('Reservas adicionales y tarjetas',old.virtual+old.cardReserve,updated.virtual+updated.cardReserve)
+            +comparison('Saldo proyectado a 30 días',E.forecast(before,d,30).at(-1).cash,E.forecast(after,d,30).at(-1).cash)
+            +affected.map(a=>comparison(F.accountLabel(a),E.accountBalance(before,a.id),E.accountBalance(after,a.id))).join('')
+            +[...affectedBudgets.values()].map(b=>comparison('Consumido en '+b.name,E.spent(before,b),E.spent(after,b))).join('')
+            +cardChanges.map(c=>comparison('Deuda de '+c.name,E.cardLedger(before,c).debt,E.cardLedger(after,c).debt)).join('');
+    }
+
     function editTransaction(t) {
         if (!F.editable(t)) throw Error('Este movimiento no admite edición');
-        const s=state();
-        const linked = Boolean(t.cardAction || t.promotionId || t.promoAction || t.subscriptionId || t.debitCardId || t.affectsBalance===false);
-        const budgets=E.budgetView(s,t.date,t.date);
-        const budgetOptions=[['','Sin presupuesto'],...budgets.map(b=>[b.id,b.name])];
-        if(t.budgetId&&!budgets.some(b=>b.id===t.budgetId)) budgetOptions.push([t.budgetId,'Presupuesto de origen']);
-        const categories=[['','Sin categoría'],...new Set([...s.categories,t.category].filter(Boolean))].map(x=>Array.isArray(x)?x:[x,x]);
+        const s=state(),fields=new Set(F.editFields(t));
+        const applicable=key=>fields.has(key);
+        const budgetOptions=date=>{
+            const budgets=E.budgetView(s,date);
+            return [['','Sin presupuesto'],...budgets.map(b=>[b.id,b.name]),
+                ...(t.budgetId&&!budgets.some(b=>b.id===t.budgetId)?[[t.budgetId,'Presupuesto de origen']]:[])];
+        };
+        const categories=[['','Sin categoría'],...[...new Set([...s.categories,t.category].filter(Boolean))].map(x=>[x,x])];
         const obs=E.obligations(s,E.addDays(day(),366)).filter(o=>!o.cardId&&o.kind!=='card_cycle'&&!o.subscriptionId);
         const obligationOptions=[['','Sin vínculo'],...obs.map(o=>[o.id,o.name])];
         if(t.obligationId&&!obs.some(o=>o.id===t.obligationId)) obligationOptions.push([t.obligationId,'Obligación vinculada']);
         const methods=new Map([['','Sin indicar'],['debit','Débito'],['cash','Efectivo'],['transfer','Transferencia']]);
         if(t.paymentMethod&&!methods.has(t.paymentMethod)) methods.set(t.paymentMethod,'Medio original');
+        const linked=t.promotionId||t.promoAction||t.cardAction||t.debitCardId||t.obligationId||t.subscriptionId||t.salaryBatchId||t.settlementBatchId||t.goalPurchaseId;
+        let preview,source;
         open('Editar movimiento',note('description','Descripción',t.description)
-            +opt('category','Categoría',categories,t.category)+opt('budget','Presupuesto',budgetOptions,t.budgetId)
-            +(linked?'<p>La fecha, el importe y la cuenta están vinculados a otra operación.</p>':
-                amountInput('amount','Importe',t.amount,true)+dateInput('date','Fecha efectiva',t.date)
-                +opt('method','Medio',[...methods],t.paymentMethod)+opt('account','Cuenta',accountOptions(),t.accountId)
-                +(t.type==='transfer'?opt('to','Cuenta destino',accountOptions(),t.toAccountId):'')
-                +(t.type==='expense'?opt('ob','Obligación vinculada',obligationOptions,t.obligationId):''))
-            +((t.edits||[]).length?`<details><summary>Historial de edición</summary>${[...t.edits].reverse().map(e=>
-                row(e.before.description||'Movimiento',M(e.before.amount),D(e.before.date))).join('')}</details>`:''),
+            +opt('category','Categoría',categories,t.category)+opt('budget','Presupuesto',budgetOptions(t.date),t.budgetId)
+            +(linked?'<p>Corrección vinculada. Los campos disponibles preservan el instrumento y sus referencias. Revisá el efecto antes de confirmar.</p>':'')
+            +(applicable('amount')?amountInput('amount','Importe',t.amount,true):row('Importe registrado',M(t.amount)))
+            +(applicable('date')?dateInput('date','Fecha efectiva',t.date):row('Fecha registrada',D(t.date)))
+            +(applicable('paymentMethod')?opt('method','Medio de pago',[...methods],t.paymentMethod):'')
+            +(applicable('accountId')?opt('account','Cuenta de origen o registro',accountOptions(),t.accountId):'')
+            +(applicable('toAccountId')?opt('to','Cuenta de destino',accountOptions(),t.toAccountId):'')
+            +(applicable('obligationId')?opt('ob','Obligación vinculada',obligationOptions,t.obligationId):'')
+            +'<div id="tx-impact" aria-live="polite"></div>'
+            +((t.edits||[]).length?'<details><summary>Historial de correcciones</summary>'+[...t.edits].reverse().map(e=>
+                row(e.before.description||'Movimiento',M(e.before.amount),[D(e.before.date),D(e.at.slice(0,10)),e.undoOf?'Reversión':'Corrección'].join(' · '))).join('')+'</details>':''),
             async f=>{
-                const patch={description:f.description,category:f.category||undefined,budgetId:f.budget||undefined};
-                if(!linked) Object.assign(patch,{amount:Number(f.amount),date:f.date,paymentMethod:f.method||undefined,accountId:f.account,
-                    toAccountId:f.to||undefined,obligationId:f.ob||undefined});
-                await commit(F.editMovement(state(),t.id,patch)); return true;
-            });
+                const patch={description:f.description,category:f.category||null,budgetId:f.budget||null};
+                for(const [key,field] of [['amount','amount'],['date','date'],['paymentMethod','method'],['accountId','account'],['toAccountId','to'],['obligationId','ob']]){
+                    if(applicable(key))patch[key]=key==='amount'?Number(f[field]):f[field]||null;
+                }
+                const signature=JSON.stringify(patch), current=state();
+                if(preview===signature&&source===current){
+                    await commit(F.editMovement(current,t.id,patch,{confirmLinks:true}));
+                    return true;
+                }
+                const next=F.editMovement(current,t.id,patch,{confirmLinks:true});
+                if(next===current)throw Error('No hay cambios para guardar');
+                document.getElementById('tx-impact').innerHTML=movementImpact(current,next,t.id);
+                document.getElementById('tx-impact').scrollIntoView({block:'nearest'});
+                document.getElementById('submit').textContent='Confirmar corrección';
+                preview=signature;source=current;
+                return false;
+            },'Ver impacto');
+        document.getElementById('form').addEventListener('input',event=>{
+            if(!document.getElementById('tx-impact'))return;
+            preview=null;
+            document.getElementById('submit').textContent='Ver impacto';
+            document.getElementById('tx-impact').textContent='';
+            if(event.target.id==='f-date'&&event.target.value){
+                const budget=document.getElementById('f-budget'), old=budget.value;
+                const opts=budgetOptions(event.target.value);
+                budget.replaceChildren(...opts.map(([id,label])=>new Option(label,id,false,id===old)));
+            }
+        },{signal:dialogInputs()});
     }
 
     function editGoal(old) {
