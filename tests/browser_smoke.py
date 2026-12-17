@@ -217,9 +217,9 @@ def application_checks(browser, url, site):
     context.set_offline(False)
     worker = site / "service-worker.js"
     source = worker.read_text()
-    worker.write_text(source.replace("prefix + '12'", "prefix + 'smoke-update'"))
+    worker.write_text(source.replace("prefix + '15'", "prefix + 'smoke-update'"))
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':12')))")
+    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':15')))")
     page.reload()
     balance(page, 940000)
     click(page, "tab", "Más")
@@ -244,6 +244,7 @@ def desktop_checks(playwright, url, browser_options, book):
             desktop = desktop_context.pages[0]
             desktop.goto(url)
             expect(desktop.get_by_role("heading", name="Bienvenido")).to_be_visible()
+            desktop.on("dialog",lambda dialog: dialog.accept())
             upload(desktop, "#import", book)
             balance(desktop, 950000)
             wait_for(desktop, "navigator.serviceWorker.controller !== null")

@@ -135,3 +135,35 @@ El catálogo independiente sigue usando `promociones_v1`. Los registros bancario
 Los beneficios con fechas documentadas y membresía activa aparecen en **Calendario**. Desde el detalle de la promoción, **Registrar descuento obtenido** guarda el ahorro que figura en el comprobante. **Registrar cuota pagada** guarda el importe abonado y el periodo. El informe usa la fecha efectiva de cada comprobante y resta la cuota una vez, también cuando es anual. El importe configurado en la membresía sirve para completar el formulario de pago. Usá referencias locales sin datos personales. Estos registros pertenecen al informe de beneficios y se incluyen en el respaldo privado de promociones. La exportación documental contiene las campañas y proveedores.
 
 Con Playwright y Chromium instalados, `python3 tests/browser_memberships.py` prueba la actualización desde la versión anterior con un gasto ficticio, compara el respaldo financiero completo y verifica el uso sin conexión.
+
+## V2.5 · Planificación, conciliación, objetivos e informes
+
+- En **Ingresos previstos** se editan ocurrencias individuales. El importe facturado reemplaza la estimación para ese mes. El importe cobrado se calcula con los movimientos vinculados. Configurá los destinos habituales y los feriados locales al planificar guardias.
+- En **Inicio → Sueldo con débitos automáticos**, elegí si ingresás la acreditación efectiva o el importe anterior a la retención. Seleccioná las cuotas efectivamente descontadas. En la proyección, las retenciones se ubican en la fecha del ingreso asociado y el calendario conserva el vencimiento contractual.
+- En **Tarjetas**, conciliá la deuda informada o registrá una liquidación parcial o total. La aplicación muestra la distribución del pago antes de confirmarlo. Las rutas inferidas de transferencias se verifican desde el historial de cuentas.
+- En **Presupuestos**, configurá ideal y máximo como serie, excepción mensual o plan del resto del mes. En **Planificación**, simulá cobros y pagos, revisá flujos por cuenta y compará estrategias de deuda. Las estimaciones dependen de los datos registrados.
+- En **Informes**, prepará una vista previa y descargá PDF A4 o texto sin conexión. El modo personal incluye objetivos privados. El modo compartido omite esos objetivos, sus pagos y los agregados de liquidez que podrían revelar sus importes.
+
+Antes de actualizar, exportá el respaldo financiero y el respaldo privado de promociones desde la PWA. El esquema financiero sigue siendo V2. Cuando hay ajustes de tarjeta legados, la actualización guarda automáticamente la versión anterior del libro y conserva el saldo de apertura, los identificadores y el efecto en la deuda. **Respaldos → Restaurar respaldo anterior** recupera esa copia local. Para deshacer una publicación, revertí el PR y publicá una revisión de caché nueva sobre el código anterior. En esa versión, importá el respaldo financiero anterior para recuperar la clasificación de los ajustes compatible con V2.4. Usá una exportación de V2.5 para conservar los movimientos posteriores a la actualización antes de volver atrás.
+
+`node --test tests/*.test.mjs` valida el motor. Con Playwright y Chromium, `python3 tests/browser_v25.py --output docs/v25` valida la actualización de la PWA, genera capturas y descarga un PDF de ejemplo. Las pruebas usan exclusivamente datos ficticios.
+
+### Financiación de objetivos e hitos
+
+Desde **Más → Objetivos**, abrí **Simular compra del objetivo** o **Simular compra del hito**. Podés probar contado por efectivo o transferencia, tarjeta en un pago, cuotas y entrega con saldo financiado. Ingresá las condiciones confirmadas por el comercio o el banco. La proyección usa el precio total informado y ajusta la última cuota para que la suma coincida en guaraníes. Las comparaciones por plazo reutilizan ese precio como hipótesis. La tasa se conserva como referencia de la oferta y el simulador toma el total y la cuota pactados.
+
+Elegí si el banco ocupa la línea por el total financiado o solo por el capital. La compra registra el consumo una vez. El saldo de la cuenta se actualiza con la entrega y con cada pago confirmado. Los ciclos y el calendario muestran las cuotas pendientes. En el objetivo podés consultar lo pagado al comercio, el capital pendiente y los pagos de cuotas. En **Planificación**, el excedente para amortizar protege el ahorro, las reservas y los compromisos de 90 días con los fondos existentes.
+
+Al migrar `planning.decemberRemaining`, la aplicación usa el mes y la fecha de corte del plan, con la fecha de corte del respaldo como valor predeterminado. Acepta filas por presupuesto o categoría con importes restantes ideales y máximos. El consumo ya registrado se suma al límite mensual y el consumo desde el corte reduce el disponible. Se conservan los identificadores, las asignaciones protegidas y los planes recurrentes. Los campos desconocidos quedan disponibles en el respaldo privado. Revisá la vista previa antes de importar y exportá ambos respaldos desde tu copia local.
+
+Los importes de crédito y liquidez son estimaciones sujetas al extracto y a las condiciones del banco. Los cambios en condiciones de una compra ya asentada se registran mediante la anulación de sus movimientos vinculados y la confirmación de una compra corregida.
+
+### Correcciones de movimientos y gasto cotidiano
+
+**Editar movimiento** está disponible en los movimientos recientes de Inicio, el historial, las cuentas, las tarjetas y **Presupuestos → Ver gastos**. **Ver impacto** calcula el efecto sobre los saldos, el presupuesto, los compromisos, las reservas, las tarjetas y la proyección a 30 días. **Confirmar corrección** guarda el cambio con el identificador original, los valores anteriores y la fecha. **Deshacer corrección** aplica una reversión validada y conserva ambas entradas del historial.
+
+Las correcciones vinculadas respetan el instrumento y la operación original. Los cambios de fecha o cuenta en lotes salariales o de liquidación se aplican al lote cuando corresponde. Se protege el importe contractual de promociones y compras financiadas. Para corregir esos términos, usá el flujo de la operación original con sus comprobantes. Los movimientos históricos y los de conciliación se conservan en el historial con su tratamiento contable.
+
+En **Inicio**, **Puedo gastar hoy** y **Me queda esta semana** muestran el espacio hasta el máximo del presupuesto cotidiano, limitado por la liquidez efectiva. Cada indicador abre el detalle del ideal, el máximo, los consumos y los fondos protegidos. La semana va de lunes a domingo en America/Asuncion. Si falta un cobro previsto, el cálculo usa 30 días y limita la asignación al mes en curso. El presupuesto sin consumir se redistribuye en los días restantes.
+
+Los gastos cotidianos se asignan primero al presupuesto vinculado y luego, si falta el vínculo, a la categoría coincidente. Los presupuestos de ahorro, emergencia y objetivos se protegen como asignaciones separadas. El cálculo actualiza los indicadores con cada operación y al detectar un cambio de fecha. Los importes negativos indican exceso o falta de liquidez.
