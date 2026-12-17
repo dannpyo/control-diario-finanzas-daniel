@@ -43,8 +43,11 @@ export function spendingPosition(book,date){
     };
     function indicator(n,spent){
         const ideal=share(budgetIdeal,n),max=share(budgetMax,n);
-        const status=review?'Revisar línea de base':liquidity<0?'Déficit de liquidez':max<0?'Máximo excedido':ideal<0?'Ideal excedido':'Dentro del ideal';
-        return {amount:review?null:max,ideal:review?null:ideal,max:review?null:max,spent,status,tone:review?'warn':max<0?'bad':ideal<0?'warn':'ok'};
+        const noPlan=!joint&&!rules.length;
+        const status=review?'Planificación pendiente de revisión':noPlan?'Sin presupuesto activo':liquidity<0?'Liquidez insuficiente':
+            max<0?'Máximo excedido':ideal<0?'Entre ideal y máximo':'Dentro del ideal';
+        return {amount:review||noPlan?null:max,ideal:review||noPlan?null:ideal,max:review||noPlan?null:max,spent,status,
+            tone:review||noPlan?'warn':max<0?'bad':ideal<0?'warn':'ok'};
     }
     return {today:indicator(1,sum(activity.filter(t=>t.date===date))),
         week:indicator(weekDays,sum(activity.concat(previousWeek).filter(t=>t.date>=monday))),

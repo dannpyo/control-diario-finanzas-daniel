@@ -58,9 +58,13 @@ export function createWorkspaceUI(ctx) {
 
     function transactionRow(t, id) {
         const income = t.type === 'income' || t.type === 'transfer' && t.toAccountId === id;
+        const route=t.type==='transfer'?[t.accountId,t.toAccountId].map(id=>{
+            const account=state().accounts.find(a=>a.id===id);
+            return account?F.accountLabel(account):'Cuenta por verificar';
+        }).join(' ⇄ '):'';
         const detail = [D(t.date), t.historical?'Histórico':t.voided?'Anulado':t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed'?'Ruta por verificar':t.adjustment?'Conciliación':
-            t.type==='transfer'?'Transferencia':t.cardAction==='payment'?'Pago de tarjeta':t.category].filter(Boolean).join(' · ');
-        return row(t.description || t.name || 'Movimiento',(income?'+':'−')+M(t.amount),detail)+(F.editable(t)?'<div class="actions tx-row-actions">'+btn('Editar movimiento','tx-edit',t.id)
+            t.type==='transfer'?'Transferencia':t.cardAction==='payment'?'Pago de tarjeta':t.category,route].filter(Boolean).join(' · ');
+        return row(t.description || t.name || 'Movimiento',(t.type==='transfer'&&!id?'⇄ ':income?'+':'−')+M(t.amount),detail)+(F.editable(t)?'<div class="actions tx-row-actions">'+btn('Editar movimiento','tx-edit',t.id)
             +(t.edits?.length&&!t.edits.at(-1).undoOf?btn('Deshacer corrección','tx-revert',t.id):'')+'</div>':'')+(t.type==='transfer'&&!t.voided&&(t.reconciliationOnly||t.verificationStatus==='inferred_not_confirmed')?btn('Verificar ruta','plan-route',t.id):'');
     }
 
@@ -613,7 +617,9 @@ export function createWorkspaceUI(ctx) {
             +fld('rate','Tasa anual nominal (%)','number',loan.rateTan??'','step="any" min="0"')
             +amountInput('fees','Cargos mensuales conocidos',loan.monthlyFees)
             +opt('collection','Forma de cobro',[['regular','Pago por cuenta'],['salary_withheld_at_credit','Retención al acreditar salario']],loan.collectionMode)
-            +opt('source','Fuente salarial',[['','Por definir'],...state().incomes.fixed.map(i=>[i.id,i.name])],loan.salarySourceId)
+            +opt('source','Fuente salarial',[['','Por institución o sin definir'],...state().incomes.fixed.map(i=>[i.id,i.name])],loan.salarySourceId)
+            +note('institution','Institución para retenciones de grupo',loan.salaryIncomeInstitution)
+            +opt('occurrence','Ocurrencia salarial exacta',[['','Sin seleccionar'],...E.incomes(state(),day(),E.addDays(day(),90)).filter(i=>i.sourceId).map(i=>[i.canonicalId||i.id,i.name+' · '+D(i.date)])],loan.salaryOccurrenceId)
             +note('note','Nota de actualización',loan.principalNote)
             +`<details><summary>Cronograma registrado</summary>${(Array.isArray(loan.paymentSchedule)?loan.paymentSchedule:[]).map(x=>
                 row(D(x.dueDate||x.date)||'Fecha por confirmar',M(x.amount??x.installmentAmount??0),
@@ -624,7 +630,7 @@ export function createWorkspaceUI(ctx) {
             f=>update(next=>{
                 const target=next.loans.find(l=>l.id===loan.id);
                 target.principalHistory=[...(target.principalHistory||[]),{date:day(),previous:target.outstandingPrincipal??null}];
-                Object.assign(target,{outstandingPrincipal:f.principal===''?null:Number(f.principal),principalNote:f.note,monthlyPayment:f.payment===''?null:+f.payment,rateTan:f.rate===''?null:+f.rate,monthlyFees:f.fees===''?null:+f.fees,collectionMode:f.collection,salarySourceId:f.source||null});
+                Object.assign(target,{outstandingPrincipal:f.principal===''?null:Number(f.principal),principalNote:f.note,monthlyPayment:f.payment===''?null:+f.payment,rateTan:f.rate===''?null:+f.rate,monthlyFees:f.fees===''?null:+f.fees,collectionMode:f.collection,salarySourceId:f.source||null,salaryIncomeInstitution:f.institution.trim()||null,salaryOccurrenceId:f.occurrence||null});
             }));
     }
 

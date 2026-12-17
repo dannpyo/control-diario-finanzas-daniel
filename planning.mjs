@@ -147,22 +147,12 @@ export function debtPlan(book,date,method,extra){
 export function accountProjection(book,from,through,scenario='base'){
     const rows=new Map(book.accounts.map(a=>[a.id,{name:a.alias||a.name,current:E.accountBalance(book,a.id),incoming:0,outgoing:0}]));
     const other={name:'Sin cuenta asignada',current:0,incoming:0,outgoing:0};
-    const incomes=E.incomes(book,from,through,{scenario});
-    for(const i of incomes)(rows.get(i.accountId)||other).incoming+=i.remaining;
-    for(const o of E.obligations(book,through,{maximum:scenario==='maximum'})){
-        if(!o.essential||!o.dueDate)continue;
-        if(o.kind==='card_cycle'&&o.financedAmount){
-            for(const part of o.allocations)if(o.dueDate<=through)(rows.get(part.accountId)||other).outgoing+=part.amount;
-            if(o.dueDate<=through)other.outgoing+=o.remaining-o.financedAmount;
-            continue;
+    const days=Math.max(0,Math.round((Date.parse(through)-Date.parse(from))/86400000));
+    for(const day of E.forecast(book,from,days,{scenario})){
+        for(const entry of day.events){
+            const row=rows.get(entry.accountId)||other;
+            row[entry.direction==='in'?'incoming':'outgoing']+=entry.bankAmount;
         }
-        let date=scenario==='plan'?o.suggestedDate||o.dueDate:o.dueDate,accountId=o.accountId;
-        if(o.collectionMode==='salary_withheld_at_credit'){
-            const salary=incomes.find(i=>i.sourceId===o.salarySourceId&&i.date?.slice(0,7)===o.dueDate.slice(0,7));
-            if(!salary)continue;
-            accountId=salary.accountId;date=salary.date;
-        }
-        if(date<=through)(rows.get(accountId)||other).outgoing+=o.remaining;
     }
     return [...rows.values(),other].map(r=>({...r,projected:r.current+r.incoming-r.outgoing}));
 }

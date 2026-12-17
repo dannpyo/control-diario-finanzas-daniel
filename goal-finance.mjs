@@ -14,6 +14,7 @@ export function quoteGoalPurchase(book,input){
     if(!book.accounts.some(a=>a.id===accountId&&!a.archived))throw Error('Seleccioná una cuenta activa');
 
     const onCard=!['cash','transfer'].includes(mode);
+    if(onCard&&mode!=='mixed'&&input.down>0)throw Error('Una entrega inicial requiere la modalidad Entrega y saldo en cuotas');
     const down=onCard?(mode==='mixed'?input.down:0):cashPrice;
     const total=onCard?(input.total??cashPrice):cashPrice;
     const principal=onCard?(input.principal??cashPrice-down):0;
@@ -106,7 +107,8 @@ export function simulateGoalPurchase(book,quote,today){
             goalId:quote.goal.id,milestoneId:quote.milestone?.id});
     }
     const last=quote.schedule.at(-1)?.due||quote.date;
-    const span=Math.max(90,Math.round((Date.parse(last)-Date.parse(today))/86400000));
+    const closingDay=E.monthDate(last.slice(0,7),31);
+    const span=Math.max(90,Math.round((Date.parse(closingDay)-Date.parse(today))/86400000));
     const series=E.forecast(next,today,span),baseline=E.forecast(book,today,span);
     const months=new Map();
     for(const [index,p] of series.entries()){
@@ -115,9 +117,12 @@ export function simulateGoalPurchase(book,quote,today){
         row.baseline=baseline[index].cash;
         months.set(month,row);
     }
-    const minimum=series.reduce((a,b)=>a.cash<=b.cash?a:b), before=E.overview(book,today), after=E.overview(next,today);
+    const lowest=rows=>rows.reduce((lowest,row)=>!lowest||row.cash<lowest.cash?row:lowest,null);
+    const minimum=lowest(series), first90=lowest(series.slice(0,90));
+    const afterFirst=quote.schedule.length?lowest(series.filter(day=>day.date>=quote.schedule[0].due)):null;
+    const before=E.overview(book,today), after=E.overview(next,today);
     const warnings=[...quote.warnings];
     if(after.raw<0||after.raw<before.raw&&before.safe<quote.down)warnings.push('La compra presiona las asignaciones de ahorro, objetivos u otros fondos protegidos');
     if(minimum.cash<0)warnings.push('La proyección tiene un déficit con las obligaciones y reservas existentes');
-    return {...quote,monthly:[...months.values()],minimum,liquidity:after.balance,free:after.raw,changeFree:after.raw-before.raw,warnings};
+    return {...quote,monthly:[...months.values()],minimum,first90,afterFirst,liquidity:after.balance,free:after.raw,changeFree:after.raw-before.raw,warnings};
 }

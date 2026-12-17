@@ -104,10 +104,10 @@ def run(browser, url, site, screenshots):
     for filename in asset_list():
         shutil.copy2(ROOT / filename, site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys => keys.some(k => k.endsWith(':18')) && !keys.some(k => k.endsWith(':5')))")
+    wait_for(page, "caches.keys().then(keys => keys.some(k => k.endsWith(':19')) && !keys.some(k => k.endsWith(':5')))")
     context.set_offline(True)
     page.reload()
-    expect(page.locator("header")).to_contain_text("V2.5.3")
+    expect(page.locator("header")).to_contain_text("V2.6.0")
     balance(page, 7910000)
     click(page, "tab", "Más")
     click(page, "tab", "Respaldos")

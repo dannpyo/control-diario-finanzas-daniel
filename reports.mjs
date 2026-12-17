@@ -15,7 +15,7 @@ export function reportSections(s,{from,to,kind='executive',loanId='',alias='Pré
             for(const id of [g.id,g.obligationId,...(g.paymentPlan||[]).map(m=>m.id)].filter(Boolean))hidden.add(id);
         }
     }
-    const visible=t=>personal||![t.id,t.goalId,t.milestoneId,t.obligationId,t.parentObligationId,t.budgetId,t.targetId].some(id=>hidden.has(id))&&!t.private;
+    const visible=t=>personal||![t.id,t.goalId,t.milestoneId,t.obligationId,t.parentObligationId,t.goalObligationId,t.budgetId,t.targetId].some(id=>hidden.has(id))&&!t.private;
     for(const r of s.reserves)if(r.private)hidden.add(r.targetId);
     const tx=s.transactions.filter(t=>visible(t)&&!t.historical&&!t.voided&&!t.adjustment&&!t.reconciliationOnly&&t.date>=from&&t.date<=to);
     const realIncome=tx.filter(t=>t.type==='income'&&t.affectsBalance!==false).reduce((n,t)=>n+t.amount,0);

@@ -45,7 +45,7 @@ def run(browser,url,site,output):
     for name in asset_list():
         shutil.copy(ROOT/name,site/name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':18'))&&!keys.some(k=>k.endsWith(':12')))")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':19'))&&!keys.some(k=>k.endsWith(':12')))")
     ctx.set_offline(True)
     page.reload()
     balance(page,1084000)
@@ -113,7 +113,7 @@ def run(browser,url,site,output):
     page.locator("#submit").click()
     expect(page.locator("#goal-finance-preview")).to_contain_text("Crédito después")
     expect(page.locator("#goal-finance-preview")).to_contain_text("14.335")
-    expect(page.locator("#submit")).to_have_text("Confirmar compra realizada")
+    expect(page.locator("#goal-record")).to_have_text("Registrar compra realizada")
     if output:
         page.locator("#goal-finance-preview h2").first.scroll_into_view_if_needed()
         page.screenshot(path=output/"financiacion-movil.png")
@@ -130,7 +130,7 @@ def run(browser,url,site,output):
     page.locator("#f-down").fill("10000")
     page.locator("#f-count").fill("3")
     page.locator("#submit").click()
-    submit(page)
+    page.locator("#goal-record").click()
     expect(page.locator("main")).to_contain_text("Capital financiado pendiente")
     click(page,"tab","Inicio")
     balance(page,1074000)

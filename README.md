@@ -197,3 +197,40 @@ Al actualizar un respaldo V2.5 o V2.5.1, el indicador pide revisión si los movi
 La anulación de compras, incluidas las financiadas, usa las asignaciones del libro de tarjeta. Un pago del saldo anterior o de un ciclo distinto conserva su registro. Si un pago o reintegro se aplicó a la compra, la aplicación indica qué movimiento se debe resolver. Las asignaciones heredadas ambiguas requieren revisión.
 
 En **Presupuestos → Editar** podés archivar solo un mes o archivar la serie desde el mes actual. **Ver archivados** permite consultar sus gastos y reactivar el periodo o la serie. Se conservan los identificadores, los movimientos y las obligaciones. Los presupuestos archivados y sus reservas asociadas quedan fuera de la disponibilidad y las proyecciones. **Eliminar presupuesto** se ofrece únicamente cuando la partida carece de vínculos, incluidos los históricos.
+
+## V2.6.0 — Consolidación financiera
+
+### Actualización y recuperación
+
+1. En **Más → Respaldos**, exportá el JSON financiero. Exportá también el respaldo privado de promociones desde su módulo, que usa almacenamiento independiente.
+2. Abrí la PWA con conexión hasta que el encabezado indique **V2.6.0**. La actualización conserva el esquema V2 y cambia la caché a 19. Si la migración modifica el respaldo local, la aplicación valida el resultado y guarda primero el estado anterior en IndexedDB. La conciliación de previsiones no acredita dinero automáticamente.
+3. Compará el saldo consolidado, los movimientos activos y anulados, los presupuestos y el catálogo con los respaldos previos. Abrí **Ingresos previstos → Revisar** para las relaciones heredadas ambiguas. La consolidación usa fuente, mes y desembolso cuando hay referencias suficientes, conserva los alias de cobros y deja pendiente el resto.
+4. Para revertir datos, guardá una exportación actual y usá **Restaurar respaldo anterior** o importá la copia financiera que guardaste. Si también necesitás recuperar el catálogo, restauralo por separado. La restauración de datos mantiene la versión instalada de la PWA.
+
+### Conciliar ingresos y retenciones
+
+- En **Ingresos previstos**, editá la fuente para modificar su configuración recurrente y **Editar este mes** para corregir una ocurrencia. La facturación de guardias del mes reemplaza su estimación. Guardias y feriados permite configurar turnos, tarifas y escenarios.
+- En **Conciliar previsión**, indicá si un registro manual es independiente, si corresponde a un desembolso existente o si es una previsión duplicada. Para un depósito que ya está registrado, usá **Vincular ingreso registrado**. Para un depósito nuevo, usá **Confirmar cobro** e ingresá el importe recibido. Un cobro parcial conserva el saldo pendiente.
+- En **Sueldo con débitos automáticos**, verificá la ocurrencia salarial y las cuotas que constan en el comprobante. Podés ingresar el importe antes de retenciones financieras o el neto acreditado. El lote conserva el neto de cuenta y actualiza las cuotas. Si solo se conoce la institución salarial, verificá el reparto propuesto entre sus desembolsos.
+
+### Interpretar las proyecciones
+
+En **Más → Calendario → Proyección de liquidez**, elegí horizonte y escenario. El saldo bancario al cierre se reconcilia con inicial + ingresos − egresos. Las reservas, presupuestos y otras coberturas explican la diferencia con el disponible libre. Los periodos incompletos aparecen como parciales. Abrí cada mes para ver importes por cuenta y partidas sin cuenta asignada. Revisá el mínimo diario, el primer déficit y el máximo déficit junto con las alertas de conciliación. La revisión de vencimientos estimados de tarjeta se resuelve con el extracto.
+
+En **Inicio**, las tarjetas de gasto cotidiano muestran ideal y máximo. Usá **Editar planificación cotidiana → Consumo ya contemplado** para seleccionar movimientos o capturar los ya registrados. Revisá la vista previa antes de confirmar. Las correcciones posteriores de un movimiento capturado ajustan el restante por su diferencia.
+
+### Simular una compra
+
+En **Objetivos**, abrí el simulador de un objetivo o hito. Seleccioná la modalidad y completá los términos documentados. **Simular** muestra el cronograma, el costo financiero, los mínimos de liquidez y la comparación con los demás plazos. Las alternativas sin precio documentado usan el contado como referencia matemática. Para asentar una compra ya efectuada, usá el botón separado **Registrar compra realizada** y confirmá. En el detalle de tarjeta, verificá el vencimiento con el extracto y usá **Corregir ciclo** para compras de cargo completo sin pagos ni reintegros vinculados.
+
+### Validación con datos ficticios
+
+```sh
+node --test tests/*.test.mjs
+for test in tests/browser*.py; do python "$test" || break; done
+python tests/browser_v260.py --output docs/v260
+```
+
+La prueba V2.6 actualiza una instalación V2.5.3 en Chromium, conserva el libro y el catálogo, activa el modo sin conexión y verifica pantallas táctiles de 320 y 390 px con modo claro y oscuro. Las capturas de ejemplo están en [docs/v260](docs/v260/).
+
+Para validar con extractos en el dispositivo, compará cada desembolso, retención y obligación con su fecha e importe confirmado y verificá que los totales mensuales cierren antes de usar la proyección para decidir un pago. Quedan pendientes la instalación en Android físico, una vista comparativa persistente de cambios por migración, la financiación de ahorro asignado a un mes distinto y la edición de precios documentados para todos los plazos en una misma comparación. La corrección de ciclos financiados con cuotas vinculadas sigue requiriendo conciliación manual.

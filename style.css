@@ -411,10 +411,14 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
 .daily-metric {display:grid;align-content:center;justify-content:start;min-height:64px;text-align:start;gap:2px;min-width:0;padding:8px 10px}
 .daily-metric > span {font-size:.75em;font-weight:750;text-transform:uppercase}
 .daily-metric > strong {font-size:clamp(1rem,4.7vw,1.52rem);line-height:1.18;white-space:normal;overflow-wrap:anywhere}
-.daily-metric > small {font-size:.72em}
+.daily-metric > small {font-size:.72em;color:inherit}
+.daily-metric > small b {white-space:nowrap}
 .daily-ok {background:#e3f4e9;color:#07513e;border-color:#92c7ad}
 .daily-warn {background:#fff2cb;color:#624400;border-color:#c5982c}
 .daily-bad {background:#fbe5e3;color:#80261f;border-color:#cd8b83}
+.dark .daily-ok {background:#183e33;color:#ceefe0;border-color:#4b927b}
+.dark .daily-warn {background:#3f321a;color:#f5e1af;border-color:#a58644}
+.dark .daily-bad {background:#432621;color:#fad3cb;border-color:#a96660}
 .tx-row-actions {margin:3px 0 8px}
 
 .home-account-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -424,3 +428,6 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
 .home-account-grid .account-alias {grid-column:2;grid-row:1;margin:0}
 .home-account-grid .account-balance {grid-column:2;grid-row:2;white-space:normal}
 .home-account-grid :is(.account-type,.account-caption,.account-symbols) {display:none}
+
+/* Los controles dinámicos permanecen disponibles para restaurar sus valores. */
+#fields [hidden] { display: none; }
