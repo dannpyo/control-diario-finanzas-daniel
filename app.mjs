@@ -1,4 +1,4 @@
-import {budgetTypes,budgetType,budgetTransaction,isDaily,dailyPostings} from './budget-policy.mjs';
+import {budgetTypes,budgetType,budgetTransaction,isDaily,dailyPostings,budgetArchived,budgetDeletionBlocked} from './budget-policy.mjs';
 import {spendingPosition} from './daily-budget.mjs';
 import * as Plan from './planning.mjs';
 import {planningUI} from './planning-ui.mjs';
@@ -13,6 +13,7 @@ import {icon, colors, displayDates as D, labelStatus as status} from './ui.mjs';
 const $ = id => document.getElementById(id);
 const esc = value => String(value??'').replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const M = value => s?.settings.hideAmounts ? '•••• ₲' : E.money(value);
+let showArchivedBudgets=false;
 let s, revision, tab='Inicio', d, modalAction, submitting=false, projectionDays=30, selectedCard, selectedDebit, walletFilter='all';
 const tabs = [['Inicio','Inicio','home'],['Movimientos','Movimientos','activity'],
     ['Obligaciones','Obligaciones','calendar'],['Tarjetas','Tarjetas','card'],['Más','Más','more']];
@@ -173,8 +174,8 @@ if(tab==='Datos pendientes') h=workspace.pendingView();
 if(tab==='Respaldos') h=backupsView();
 if(tab==='Presupuestos'){const planned=v.budgets.reduce((n,b)=>n+Math.max(0,b.maxAmount-E.spent(s,b)),0);
 const jointly=Math.max(0,v.raw+v.budgetReserve);
-h=migrationBudgetReviews()+card('Presupuestos',btn('Editar límite cotidiano conjunto','daily-plan')+row('Máximo restante de todos los presupuestos',M(planned))+row('Disponibilidad conjunta hasta próximo cobro',M(jointly))
-+row('Máximo sin financiar',M(Math.max(0,planned-jointly)))+v.budgets.map(b=>`<div class="row budget-${E.spent(s,b)>b.maxAmount?'over':E.spent(s,b)>b.idealAmount?'warn':'ok'}"><div>${esc(b.name)}<br><small>${esc(budgetTypes[budgetType(b)])} · Ideal ${M(b.idealAmount)} · Máximo ${M(b.maxAmount)} · Consumido ${M(E.spent(s,b))} · ${E.spent(s,b)>b.maxAmount?'Por encima del máximo':E.spent(s,b)>b.idealAmount?'Entre ideal y máximo':'Dentro del ideal'} · Restante al máximo ${M(Math.max(0,b.maxAmount-E.spent(s,b)))} · Exceso ${M(Math.max(0,E.spent(s,b)-b.maxAmount))} · Por día hasta próximo cobro ${M(Math.floor(E.budgetLeft(s,b)/(Math.round((Date.parse(v.horizon)-Date.parse(d))/86400000)+1)))}</small><progress max="${b.amount||1}" value="${E.spent(s,b)}"></progress>${btn('Editar','budget',b.id)}${btn('Ver gastos','budget-expenses',b.id)}</div><div class="num">${M(E.budgetLeft(s,b))}</div></div>`).join('')+btn('+ Presupuesto','newbudget'));h+=card('Reservas virtuales',s.reserves.filter(r=>!r.released).map(r=>row(r.name||r.targetId,M(E.effectiveReserve(s,r)))+btn('Liberar','release',r.id)).join('')||'<p>Sin reservas explícitas.</p>')}
+h=migrationBudgetReviews()+card('Presupuestos',btn(showArchivedBudgets?'Ver activos':'Ver archivados','budget-filter')+btn('Editar límite cotidiano conjunto','daily-plan')+row('Máximo restante de todos los presupuestos',M(planned))+row('Disponibilidad conjunta hasta próximo cobro',M(jointly))
++row('Máximo sin financiar',M(Math.max(0,planned-jointly)))+(showArchivedBudgets?archivedBudgetRows():v.budgets.map(b=>`<div class="row budget-${E.spent(s,b)>b.maxAmount?'over':E.spent(s,b)>b.idealAmount?'warn':'ok'}"><div>${esc(b.name)}<br><small>${esc(budgetTypes[budgetType(b)])} · Ideal ${M(b.idealAmount)} · Máximo ${M(b.maxAmount)} · Consumido ${M(E.spent(s,b))} · ${E.spent(s,b)>b.maxAmount?'Por encima del máximo':E.spent(s,b)>b.idealAmount?'Entre ideal y máximo':'Dentro del ideal'} · Restante al máximo ${M(Math.max(0,b.maxAmount-E.spent(s,b)))} · Exceso ${M(Math.max(0,E.spent(s,b)-b.maxAmount))} · Por día hasta próximo cobro ${M(Math.floor(E.budgetLeft(s,b)/(Math.round((Date.parse(v.horizon)-Date.parse(d))/86400000)+1)))}</small><progress max="${b.amount||1}" value="${E.spent(s,b)}"></progress>${btn('Editar','budget',b.id)}${btn('Ver gastos','budget-expenses',b.id)}</div><div class="num">${M(E.budgetLeft(s,b))}</div></div>`).join(''))+btn('+ Presupuesto','newbudget'));h+=card('Reservas virtuales',s.reserves.filter(r=>!r.released).map(r=>row(r.name||r.targetId,M(E.effectiveReserve(s,r)))+btn('Liberar','release',r.id)).join('')||'<p>Sin reservas explícitas.</p>')}
 if(tab==='Más') h=moreView();
 if(tab==='Recomendaciones'){h=card('¿Qué debo pagar hoy?',`<p>Saldo ${M(v.balance)}. Protegé ${M(v.budgetReserve)} de presupuestos. Propuesta escalonada; los saldos son acumulativos. Recalculá después de cada pago.</p>`+E.recommend(s,d).map(o=>`<div class="row"><div><strong>${esc(o.name)}</strong><br><small>${esc(D(o.dueDate)||'Fecha a acordar')} · ${esc(o.action)}</small><p>${esc(o.reason)}</p><small>Saldo si se paga la sugerencia: ${M(o.after)}</small><div class="actions">${o.recommended>0&&!o.automatic?btn('Registrar sugerencia','payrec',o.id):''}${btn(o.automatic?'Confirmar débito real':'Registrar otro importe','pay',o.id)}${o.kind==='card_cycle'?'':btn('Reservar','reserve',o.id)+btn('Posponer','editob',o.id)}</div></div><div class="num">${M(o.recommended)}</div></div>`).join(''))}
 if(tab==='Deudas'){h=card('Préstamos',s.loans.map(l=>`<div class="row"><div><strong>${esc(l.name)}</strong><br><small>${esc(l.status==='refinanced'?'Cancelado por refinanciación':l.scheduleStatus?status(l.scheduleStatus):'Vigente')} · TAN ${esc(l.rateTan??'Sin dato')}%</small><br><small>${(l.paymentSchedule||[]).length} cuotas programadas de apertura</small><br>${btn('Actualizar','loan-edit',l.id)}${l.status==='refinanced'?'':btn('Añadir cuota','loan-schedule',l.id)}</div><div class="num">${l.outstandingPrincipal==null?'Capital a actualizar':M(l.outstandingPrincipal)}</div></div>`).join(''))+card('Tarjetas',s.cards.map(c=>{let o=s.obligations.find(o=>o.id===c.id);let rem=o?E.left(s,o):c.currentDebt;return row(c.name,rem==null?'Residuo a verificar':M(rem),o&&rem===0?'Liquidación registrada · verificar residuos':status(c.status))}).join(''))}
@@ -606,14 +607,63 @@ function openBudgetReview(id){
         });
 }
 
+function archivedBudgetRows(){
+    const month=d.slice(0,7);
+    const entries=s.budgets.filter(b=>b.archived||budgetArchived(s,b,month));
+    return entries.map(b=>row(b.name,M(E.spent(s,b)),b.period+(b.componentOf?' · Componente de otro presupuesto':
+        s.planning?.archivedBudgetSeries?.[b.seriesId||b.id]?' · Serie archivada':' · Periodo archivado'))
+        +btn('Ver gastos','budget-expenses',b.id)+(b.componentOf?'':btn('Administrar','budget',b.id))).join('')||'<p>Sin presupuestos archivados.</p>';
+}
+
+function budgetActions(b){
+    if(!b||b.componentOf)return '';
+    const series=b.seriesId||b.id, recurring=s.budgets.some(x=>(x.seriesId||x.id)===series&&!x.oneOff&&!x.monthOverride);
+    const id=JSON.stringify([b.id,b.period,series]);
+    const seriesArchived=s.planning?.archivedBudgetSeries?.[series];
+    const stored=s.budgets.find(x=>x.id===b.id);
+    return '<div class="actions">'+(stored?.archived?btn('Reactivar este mes','budget-unarchive',id):
+        !seriesArchived?btn('Archivar este mes','budget-archive',id):'')
+        +(seriesArchived?btn('Reactivar serie recurrente','budget-resume-series',id):recurring?btn('Archivar serie recurrente','budget-archive-series',id):'')
+        +(stored&&!budgetDeletionBlocked(s,stored)?btn('Eliminar presupuesto','budget-delete',id):'')+'</div>';
+}
+
+async function manageBudget(action,value){
+    const [id,period,key]=JSON.parse(value);
+    const current=s.budgets.find(b=>b.id===id), projected=E.budgetView(s,period+'-01').find(b=>b.id===id);
+    const b=current||projected;
+    if(!b||b.componentOf||b.period!==period||(b.seriesId||b.id)!==key)throw Error('Presupuesto no disponible');
+    if(action==='budget-delete'&&(!current||budgetDeletionBlocked(s,current)))throw Error('Este presupuesto tiene vínculos. Podés archivarlo.');
+    if(action==='budget-delete'&&!confirm('¿Eliminar este presupuesto sin vínculos?'))return;
+    if(action==='budget-archive'&&!confirm('¿Archivar este presupuesto para '+period+'?'))return;
+    if(action==='budget-archive-series'&&!confirm('¿Archivar toda la serie desde el mes actual?'))return;
+    const next=structuredClone(s), index=next.budgets.findIndex(b=>b.id===id);
+    if(action==='budget-delete')next.budgets.splice(index,1);
+    if(action==='budget-archive'){
+        if(index===-1)next.budgets.push({...b,archived:true,oneOff:true,monthOverride:true});
+        else next.budgets[index].archived=true;
+    }
+    if(action==='budget-unarchive'&&index>=0)delete next.budgets[index].archived;
+    if(action==='budget-archive-series'){
+        const planning=next.planning??={};
+        planning.archivedBudgetSeries={...planning.archivedBudgetSeries,[key]:d.slice(0,7)};
+    }
+    if(action==='budget-resume-series'&&Object.hasOwn(next.planning?.archivedBudgetSeries||{},key))delete next.planning.archivedBudgetSeries[key];
+    await commit(next);
+    $('modal').close();
+}
+
 function editBudget(id){
-    const b=E.budgetView(s,d).find(x=>x.id===id);
+    const b=E.budgetView(s,d).find(x=>x.id===id)||s.budgets.find(x=>x.id===id);
+    if(b&&budgetArchived(s,b,d.slice(0,7))||b?.archived){
+        open('Presupuesto archivado',row(b.name,M(E.spent(s,b)),b.period)+budgetActions(b),null);
+        return;
+    }
     open('Presupuesto',fld('name','Categoría','text',b?.name||'','required')+fld('period','Periodo','month',b?.period||d.slice(0,7),'required')
         +select('class','Clasificación',Object.entries(budgetTypes),b?budgetType(b):'fixed')
         +select('mode','Alcance',[['series','Serie mensual'],['month','Solo este mes'],['remaining','Restante desde una fecha']],b?.remainingPlanAsOf?'remaining':b?.oneOff?'month':'series')
         +fld('asOf','Fecha de creación del restante','date',b?.remainingPlanAsOf||d)
         +fld('amount','Ideal','number',b?.remainingIdeal??b?.idealAmount??'','required min="0"')+fld('max','Máximo','number',b?.remainingMax??b?.maxAmount??'','required min="0"')
-        +fld('end','Último mes de la serie','month',b?.endMonth||''),async f=>{
+        +fld('end','Último mes de la serie','month',b?.endMonth||'')+budgetActions(b),async f=>{
             const next=structuredClone(s), key=b?.seriesId||E.uid();
             const prior=next.budgets.find(x=>(x.seriesId||x.id)===key&&x.period===f.period);
             const x={...prior,seriesId:key,id:prior?.id||(b||f.mode!=='series'?key+':'+f.period:key),name:f.name,period:f.period,protected:true,spendingClass:f.class,
@@ -648,11 +698,13 @@ tab='Recomendaciones';render();return true});
     });
 }
 async function act(a,id){
+if(a==='budget-filter'){showArchivedBudgets=!showArchivedBudgets;render();return}
+if(['budget-archive','budget-unarchive','budget-archive-series','budget-resume-series','budget-delete'].includes(a))return manageBudget(a,id);
 if(a==='daily-plan'){openDailyPlan(id||d.slice(0,7));return}
 if(a==='budget-review'){openBudgetReview(id);return}
 if(a==='tx-history'){go('Movimientos');return}
 if(a==='budget-expenses'){
-    const b=E.budgetView(s,d).find(x=>x.id===id);
+    const b=E.budgetView(s,d).find(x=>x.id===id)||s.budgets.find(x=>x.id===id);
     if(!b)throw Error('No se encontró el presupuesto');
     const tx=s.transactions.filter(t=>budgetTransaction(s,b,t));
     const detail=s.budgets.filter(x=>x.componentOf===id).map(x=>row(x.name,M(E.spent(s,x)),'Componente del mismo presupuesto')).join('');

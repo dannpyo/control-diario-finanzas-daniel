@@ -217,9 +217,9 @@ def application_checks(browser, url, site):
     context.set_offline(False)
     worker = site / "service-worker.js"
     source = worker.read_text()
-    worker.write_text(source.replace("prefix + '17'", "prefix + 'smoke-update'"))
+    worker.write_text(source.replace("prefix + '18'", "prefix + 'smoke-update'"))
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':17')))")
+    wait_for(page, "caches.keys().then(keys => keys.some(key => key.endsWith('smoke-update')) && !keys.some(key => key.endsWith(':18')))")
     page.reload()
     balance(page, 940000)
     click(page, "tab", "Más")

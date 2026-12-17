@@ -38,6 +38,13 @@ export function budgetTransaction(book,b,t){
 export function dailyPlan(book,date){
     const plan=book.planning?.dailyBudgets?.[date.slice(0,7)];
     if(!plan||plan.asOf&&plan.asOf>date||![plan.ideal,plan.max].every(n=>Number.isSafeInteger(n)&&n>=0)||plan.max<plan.ideal)return null;
+    const month=date.slice(0,7);
+    if(Array.isArray(plan.budgetIds)&&plan.budgetIds.length&&plan.budgetIds.every(id=>archivedBudgetTarget(book,id,month)))return null;
+    if(!Array.isArray(plan.budgetIds)){
+        const candidates=book.budgets.filter(b=>!b.componentOf&&!b.overlapReview&&isDaily(b)
+            &&(b.period===month||b.period<month&&!b.oneOff&&!b.monthOverride));
+        if(candidates.length&&candidates.every(b=>budgetArchived(book,b,month)))return null;
+    }
     return plan;
 }
 
@@ -71,4 +78,33 @@ export function jointBudgetBalance(book,budgets,date,plan=dailyPlan(book,date)){
     // A correction to a captured posting affects the remaining amount only by its net change.
     const consumed=posted+historical-captured;
     return {plan,postings,consumed,ideal:plan.ideal-consumed,max:plan.max-consumed,review:!!plan.baselineReview};
+}
+
+export function budgetArchived(book,b,month=b.period){
+    const from=book.planning?.archivedBudgetSeries?.[b.seriesId||b.id];
+    return !!(from&&month>=from||b.archived&&b.period===month);
+}
+
+export function archivedBudgetTarget(book,id,month){
+    const exact=book.budgets.find(b=>b.id===id);
+    if(exact)return budgetArchived(book,exact,month)||!!exact.archived;
+    const pattern=/^(.*):(\d{4}-\d{2})$/.exec(id);
+    if(!pattern)return false;
+    const from=book.planning?.archivedBudgetSeries?.[pattern[1]];
+    return !!(from&&month>=from);
+}
+
+export function budgetDeletionBlocked(book,b){
+    const key=b.seriesId||b.id;
+    const ids=new Set([b.id]);
+    if(!b.oneOff&&!b.monthOverride){
+        ids.add(key);
+        if(book.budgets.some(other=>other.id!==b.id&&(other.seriesId||other.id)===key))return true;
+    }
+    const matches=value=>typeof value==='string'&&(ids.has(value)||!b.oneOff&&!b.monthOverride&&
+        value.startsWith(key+':')&&/^\d{4}-\d{2}$/.test(value.slice(key.length+1)));
+    const scan=value=>matches(value)||value&&typeof value==='object'&&Object.entries(value).some(([k,v])=>matches(k)||scan(v));
+    const {budgets,planning,...rest}=book;
+    const {archivedBudgetSeries,...settings}=planning||{};
+    return budgets.some(budget=>budget!==b&&scan(budget))||!!scan(settings)||!!scan(rest);
 }

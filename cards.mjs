@@ -4,14 +4,15 @@ const int=n=>Number.isSafeInteger(n)&&n>=0;
 const next=m=>{let [y,k]=m.split('-').map(Number);return new Date(Date.UTC(y,k,1)).toISOString().slice(0,7)};
 const md=(m,d)=>{let [y,k]=m.split('-').map(Number);return m+'-'+String(Math.min(d,new Date(Date.UTC(y,k,0)).getUTCDate())).padStart(2,'0')};
 export function cycle(c,date){if(!c.closingDay||!c.dueDay)throw Error('Confirmá días de cierre y vencimiento primero');let m=date.slice(0,7);if(date>md(m,c.closingDay))m=next(m);let closing=md(m,c.closingDay),due=md(c.dueDay<=c.closingDay?next(m):m,c.dueDay);let st=(c.statements||[]).find(x=>x.cycle===m);return {cycle:m,closing,due:st?.dueDate||due,estimated:!st?.dueDate}}
-export function cardLedger(s,c){
+export function cardLedger(s,c,trace){
     const buckets=[];
     let credit=0;
     const opening=s.obligations.find(o=>o.id===c.id), openingAmount=c.currentDebt??opening?.amount??0;
     if(openingAmount>0)buckets.push({id:c.id,amount:openingAmount,opening:true,due:opening?.dueDate||c.nextDueDate||null});
-    function apply(amount,list,kind){
+    function apply(amount,list,kind,movement){
         for(const b of list){
             const applied=Math.min(amount,b.amount);
+            if(applied&&trace)trace(movement,b);
             b.amount-=applied;
             if(b.installment)b[kind]=(b[kind]||0)+applied;
             amount-=applied;
@@ -30,12 +31,12 @@ export function cardLedger(s,c){
             }
         }else if(t.cardAction==='refund'&&t.refundDestination==='card'){
             const order=[...buckets].sort((a,b)=>Number(b.id===t.purchaseId)-Number(a.id===t.purchaseId));
-            credit+=apply(t.amount,order,'credited');
+            credit+=apply(t.amount,order,'credited',t);
         }else if(t.cardAction==='payment'||t.type==='expense'&&!t.cardAction){
             const target=t.obligationId;
             const eligible=target?.startsWith('card-cycle:')?buckets.filter(b=>b.cycle===target.split(':').at(-1))
                 :target===c.id||t.parentObligationId===c.id?buckets.filter(b=>b.opening):buckets;
-            credit+=apply(t.amount,eligible,'paid');
+            credit+=apply(t.amount,eligible,'paid',t);
         }
     }
     let debt=0,newDebt=0,oldDebt=0,limitUsed=0,installmentDebt=0;
@@ -129,3 +130,20 @@ export function verifiedCyclePayment(s, obligation) {
 
 export function alerts(s,date){let arr=[];for(let c of s.cards){let l=cardLedger(s,c);if(c.currentDebt==null)arr.push(c.name+': saldo residual y crédito real por verificar.');for(let st of (c.statements||[])){let known=l.buckets.filter(b=>b.cycle===st.cycle||b.opening).reduce((n,b)=>n+b.amount,0);let required=statementRemaining(s,c,st);if(required!=null&&required!==known)arr.push(c.name+': extracto no conciliado; diferencia de '+Math.abs(required-known).toLocaleString('es-PY')+' ₲.')}if(c.closingDay&&c.dueDay){for(let m of [date.slice(0,7),next(date.slice(0,7))]){let closing=md(m,c.closingDay),delta=Math.round((Date.parse(closing)-Date.parse(date))/86400000);if((s.settings.cardClosingAlerts||[7,0]).includes(delta))arr.push(c.name+': cierre '+closing+'. Verificá el extracto y el importe para evitar financiación.')}}for(let o of cardObligations(s).filter(o=>o.cardId===c.id)){let days=Math.round((Date.parse(o.dueDate)-Date.parse(date))/86400000);if(days<0||(s.settings.cardDueAlerts||[7,3,1,0]).includes(days))arr.push(c.name+': '+o.remaining.toLocaleString('es-PY')+' ₲ pendientes; vencimiento '+o.dueDate+'. Confirmá el importe exigido, no solo el mínimo.')}let st=c.nextDueDate;if(l.oldDebt&&st){let days=Math.round((Date.parse(st)-Date.parse(date))/86400000);if(days<0||(s.settings.cardDueAlerts||[7,3,1,0]).includes(days))arr.push(c.name+': saldo anterior pendiente; verificar extracto y liquidación.')}}return arr}
 export function validateCards(s){s.promotions??=[];if(!Array.isArray(s.promotions))throw Error('Promociones inválidas');let ids=new Set();for(let p of s.promotions){if(!p.id||ids.has(p.id)||!s.cards.some(c=>c.id===p.cardId)||!['discount','rebate'].includes(p.type)||!Number.isFinite(p.percent)||p.percent<0||p.percent>100)throw Error('Promoción inválida');ids.add(p.id);for(let k of ['perPurchaseCap','monthlyCap','accumulatedBenefit','minimumPurchase'])if(p[k]!=null&&!int(p[k]))throw Error('Tope inválido')}for(let c of s.cards){if(['creditLimit','currentDebt','reportedAvailable','pendingUnrecordedAmount','minimumPayment'].some(k=>c[k]!=null&&!int(c[k])))throw Error('Saldo o límite de tarjeta inválido');for(let k of ['closingDay','dueDay'])if(c[k]!=null&&(!Number.isInteger(c[k])||c[k]<1||c[k]>31))throw Error('Día de tarjeta inválido');}for(let t of s.transactions.filter(t=>t.cardAction&&!t.historical)){validateFinancing(t);if(!s.cards.some(c=>c.id===t.cardId))throw Error('Tarjeta de movimiento inexistente');if(t.cardAction==='purchase'&&(!t.cardCycle||!t.cardDueDate))throw Error('Compra sin ciclo');}return s}
+
+export function purchaseDependencies(s,purchases){
+    const targets=new Map(purchases.map(p=>[p.id,p]));
+    const dependencies=new Map();
+    for(const t of live(s)){
+        if(targets.has(t.purchaseId)&&t.id!==t.purchaseId)dependencies.set(t.id,{movement:t,review:false});
+    }
+    for(const card of s.cards.filter(c=>purchases.some(p=>p.cardId===c.id))){
+        cardLedger(s,card,(movement,bucket)=>{
+            const purchase=targets.get(bucket.id);
+            if(!purchase||dependencies.has(movement.id))return;
+            const cyclePayment=movement.obligationId==='card-cycle:'+card.id+':'+bucket.cycle;
+            dependencies.set(movement.id,{movement,review:!cyclePayment||movement.date<purchase.date});
+        });
+    }
+    return [...dependencies.values()];
+}
