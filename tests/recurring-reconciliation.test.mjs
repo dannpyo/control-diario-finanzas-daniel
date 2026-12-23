@@ -135,3 +135,62 @@ test('la factura sustituye la estimación duplicada y conserva el abono parcial'
     assert.deepEqual([row.amount,row.remaining,row.state],[210000,150000,'partial']);
     assert.ok(row.aliases.includes('balance-estimate'));
 });
+
+test('los ceros heredados de diciembre conservan el saldo previsto y no cambian enero',()=>{
+    const s=copy();
+    s.metadata.cutoffDate='2026-12-01';
+    s.accounts.push({id:'target',name:'Banco ficticio',openingBalance:0});
+    s.incomes.fixed=[
+        {id:'ips',name:'IPS',payouts:[{day:5,amount:31000},{day:25,amount:47000}]},
+        {id:'old-zero',name:'Saldo IPS',endMonth:'2026-12',payouts:[{day:25,amount:0}]}
+    ];
+    s.incomes.scheduled=[
+        {id:'saldo-dic',name:'Saldo IPS',date:'2026-12-26',accountId:'target',amount:0,status:'expected'},
+        {id:'saldo-ene',name:'Saldo IPS',date:'2027-01-24',accountId:'target',amount:65000,status:'expected'}
+    ];
+    const old=structuredClone(s);
+    const corrected=migrate(s);
+    const get=book=>E.incomes(book,'2026-12-01','2027-02-28',options).filter(i=>i.conceptId==='ips-saldo');
+    assert.deepEqual(get(corrected).map(i=>[i.occurrenceMonth,i.remaining,i.date,i.accountId]),[
+        ['2026-12',47000,'2026-12-26','target'],
+        ['2027-01',65000,'2027-01-24','target'],
+        ['2027-02',47000,'2027-02-25',undefined]
+    ]);
+    assert.deepEqual(migrate(corrected),corrected);
+    assert.deepEqual(s,old);
+    assert.deepEqual(corrected.transactions,s.transactions);
+    assert.equal(E.balance(corrected),E.balance(s));
+    corrected.incomes.scheduled[0].invoicedAmount=0;
+    assert.equal(get(corrected)[0].remaining,0);
+});
+
+test('dos asientos del mismo anticipo con distinta fecha y referencia se concilian sin crear movimientos',()=>{
+    const s=example(),original=s.transactions[0];
+    s.transactions.push({...original,id:'duplicado',incomeId:'advance-old',date:'2026-01-06',reference:'Importación de prueba'});
+    original.reference='Comprobante de prueba';
+    const before=E.balance(s);
+    const [pair]=E.possibleDuplicateMovements(s);
+    assert.ok(pair);
+    const next=E.reconcileDuplicateMovement(s,pair.id,'duplicado');
+    assert.equal(E.balance(s),before);
+    assert.equal(E.balance(next),before-original.amount);
+    assert.equal(next.transactions.length,s.transactions.length);
+    assert.deepEqual(next.transactions[0],original);
+    const duplicate=next.transactions.find(t=>t.id==='duplicado');
+    assert.equal(duplicate.duplicateOf,original.id);
+    assert.equal(duplicate.voided,true);
+    const anticipation=E.incomes(migrate(next),from,through,options).find(i=>i.id==='income:ips-anticipo:2026-01');
+    assert.equal(anticipation.collected,original.amount);
+    assert.equal(E.possibleDuplicateMovements(next).length,0);
+});
+
+test('conservar el asiento sin enlace conserva también la imputación del cobro confirmado',()=>{
+    const s=example(),original=s.transactions[0];
+    s.transactions.push({...original,id:'bank-unlinked',incomeId:null,description:'Ingreso importado'});
+    const [pair]=E.possibleDuplicateMovements(s);
+    const next=E.reconcileDuplicateMovement(s,pair.id,original.id);
+    const i=E.incomes(next,from,through,options).find(i=>i.id==='income:ips-anticipo:2026-01');
+    assert.deepEqual(i.receiptIds,['bank-unlinked']);
+    assert.equal(i.collected,original.amount);
+    assert.equal(E.possibleDuplicateMovements(next).length,0);
+});

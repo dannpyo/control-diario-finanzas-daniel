@@ -29,12 +29,12 @@ def run(page, url, site):
         {"day": 5, "amount": 100000}, {"day": 25, "amount": 200000}]}]
     book["incomes"]["scheduled"] = [
         {"id": "advance-old", "name": "Anticipo IPS", "amount": 100000, "date": "2026-12-05", "status": "received"},
-        {"id": "balance-old", "name": "Saldo IPS", "amount": 200000, "date": "2026-12-25"},
+        {"id": "balance-old", "name": "Saldo IPS", "amount": 0, "date": "2026-12-26", "accountId": "demo"},
         {"id": "bonus", "name": "Aguinaldo ficticio", "amount": 30000, "date": "2026-12-20"},
     ]
     receipt = {"id": "bank", "type": "income", "description": "Anticipo ficticio", "accountId": "demo",
                "amount": 100000, "date": "2026-12-05", "incomeId": "ips:2026-12:0"}
-    book["transactions"] = [receipt, dict(receipt, id="dup", incomeId="advance-old"),
+    book["transactions"] = [receipt, dict(receipt, id="dup", incomeId="advance-old", date="2026-12-06", reference="Referencia de prueba"),
                             dict(receipt, id="partial", amount=25000, date="2026-12-08", incomeId=None)]
     upload(page, "#import", book)
     balance(page, 1225000)
@@ -43,7 +43,7 @@ def run(page, url, site):
     for name in asset_list():
         shutil.copy(ROOT / name, site / name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':20'))&&!keys.some(k=>k.endsWith(':19')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':21'))&&!keys.some(k=>k.endsWith(':20')))")
     page.context.set_offline(True)
     page.reload()
     balance(page, 1225000)
@@ -55,6 +55,10 @@ def run(page, url, site):
     expect(page.locator('[data-act="plan-income"][data-id="income:ips-anticipo:2026-12"]')).to_have_count(1)
     expect(page.locator('[data-act="plan-income"][data-id="income:ips-saldo:2026-12"]')).to_have_count(1)
     expect(page.locator('[data-act="plan-income"][data-id="bonus"]')).to_have_count(1)
+    balance_row = page.locator("main .row").filter(has_text="26/12/2026")
+    expect(balance_row).to_contain_text("Saldo IPS")
+    expect(balance_row).to_contain_text("200.000")
+    expect(balance_row).to_contain_text("Cuenta de ejemplo")
 
     click(page, "income-link", "income:ips-saldo:2026-12")
     page.locator("#f-movement").select_option("partial")
@@ -64,9 +68,9 @@ def run(page, url, site):
     linked = finance_export(page)
     assert linked["transactions"][2]["incomeId"] == "income:ips-saldo:2026-12"
 
-    click(page, "tab", "Movimientos")
-    page.get_by_text("Posibles movimientos duplicados (1)", exact=True).click()
-    click(page, "movement-duplicate")
+    click(page, "tab", "Más")
+    click(page, "expected")
+    page.get_by_role("button", name="Revisar cobros duplicados").click()
     page.locator("#f-decision").select_option("dup")
     submit(page)
     click(page, "tab", "Inicio")
@@ -74,6 +78,7 @@ def run(page, url, site):
     corrected = finance_export(page)
     assert corrected["transactions"][0] == receipt
     assert len(corrected["transactions"]) == 3 and corrected["transactions"][1]["voided"]
+    assert corrected["transactions"][1]["duplicateOf"] == "bank"
     assert corrected["transactions"][2] == linked["transactions"][2]
     upload(page, "#import", corrected)
     expect(page.locator("#import")).to_have_js_property("value", "")
@@ -90,7 +95,7 @@ def run(page, url, site):
 
 
 if __name__ == "__main__":
-    baseline = "e27ca1c"
+    baseline = "fc53bde"
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as driver:
         root = Path(directory)
         site = root / "control-diario-finanzas-daniel"

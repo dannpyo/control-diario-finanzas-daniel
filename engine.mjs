@@ -239,8 +239,10 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
         if(base.conceptId)base.aliases=[...new Set([...base.aliases,...monthlyIncomeAliases(base.conceptId,base.occurrenceMonth)])];
         const previous=occurrences.find(o=>o.id===base.id);
         if(!previous){occurrences.push(base);return;}
-        const preferred=base.rank>previous.rank?base:previous;
-        const conflict=base.rank===previous.rank&&[base.amount,base.date,base.accountId].some((value,index)=>
+        const hasPositive=a=>a.amount>0||a.invoicedAmount!=null;
+        const onePlaceholder=hasPositive(base)!==hasPositive(previous);
+        const preferred=onePlaceholder?(hasPositive(base)?base:previous):base.rank>previous.rank?base:previous;
+        const conflict=hasPositive(base)&&hasPositive(previous)&&base.rank===previous.rank&&[base.amount,base.date,base.accountId].some((value,index)=>
             value!==[previous.amount,previous.date,previous.accountId][index]);
         const secondary=preferred===base?previous:base;
         Object.assign(previous,{...preferred,accountId:preferred.accountId??secondary.accountId,
@@ -335,13 +337,18 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
     function consolidate(base){
         const matches=byCanonical.get(base.id)||[];
         const activeMatches=matches.filter(o=>o.status!=='cancelled');
-        const invoice=activeMatches.findLast(o=>o.invoicedAmount!=null);
-        const received=activeMatches.findLast(o=>o.status==='received');
-        const primary=invoice||received||activeMatches.at(-1)||matches.findLast(o=>!o.cancelledDuplicate)||(!base.rank?matches.at(-1):null);
+        const isPlaceholder=o=>base.conceptId&&o.amount===0&&o.invoicedAmount==null
+            &&o.monthlyEstimateConfirmed!==true;
+        const hasEstimate=base.amount>0||activeMatches.some(o=>o.amount>0||o.invoicedAmount!=null);
+        const usable=hasEstimate?activeMatches.filter(o=>!isPlaceholder(o)):activeMatches;
+        const invoice=usable.findLast(o=>o.invoicedAmount!=null);
+        const received=usable.findLast(o=>o.status==='received');
+        const primary=invoice||received||usable.at(-1)||(activeMatches.length?null:
+            matches.findLast(o=>!o.cancelledDuplicate)||(!base.rank?matches.at(-1):null));
         const conflicting=values=>new Set(values.filter(value=>value!=null)).size>1;
-        const invoiceValues=[base.invoicedAmount,...activeMatches.map(o=>o.invoicedAmount)];
-        const conflict=conflicting(invoiceValues)||(!invoiceValues.some(v=>v!=null)&&conflicting(activeMatches.map(o=>o.amount)))
-            ||conflicting(activeMatches.map(o=>o.date))||conflicting(activeMatches.map(o=>o.accountId));
+        const invoiceValues=[base.invoicedAmount,...usable.map(o=>o.invoicedAmount)];
+        const conflict=conflicting(invoiceValues)||(!invoiceValues.some(v=>v!=null)&&conflicting(usable.map(o=>o.amount)))
+            ||conflicting(usable.map(o=>o.date))||conflicting(usable.map(o=>o.accountId));
         const review=blocked.get(base.id)||(conflict?'Hay previsiones incompatibles que comparten esta ocurrencia':
             base.configurationReview&&(!primary||!base.conceptId)?'Revisá la configuración de la fuente heredada':null);
         const applicable=(data.salaryChanges||[]).filter(c=>base.date&&c.date<=base.date&&base.origins.some(o=>
@@ -350,7 +357,9 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
         const confirmed=latest('confirmed'),planned=latest('planned');
         const allowPlanned=scenario==='optimistic'||scenario==='custom'&&s.planning?.incomeScenario?.includePlannedRaises===true;
         const change=allowPlanned&&planned&&(!confirmed||planned.date>=confirmed.date)?planned:confirmed;
+        const placeholder=!primary&&activeMatches.length===1&&isPlaceholder(activeMatches[0])?activeMatches[0]:null;
         const item={...base,amount:base.amount+(change?.netDelta||0),...primary};
+        if(placeholder?.date)item.date=placeholder.date;
         if(received)item.status='received';
         if(primary?.invoicedAmount==null&&base.invoicedAmount!=null){
             item.invoicedAmount=base.invoicedAmount;
@@ -361,7 +370,7 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
         return {...item,id:base.conceptId?base.id:item.id,name:base.conceptId?base.name:item.name,
             canonicalId:base.id,conceptId:base.conceptId,sourceId:base.sourceId,payoutId:base.payoutId,occurrenceMonth:base.occurrenceMonth,
             institution:base.institution,origins:base.origins,aliases,review,
-            accountId:targetKey==null?primary?.accountId??activeMatches.findLast(o=>o.accountId!=null)?.accountId??base.accountId:targets[targetKey],accountOverride:targetKey!=null};
+            accountId:targetKey==null?primary?.accountId??usable.findLast(o=>o.accountId!=null)?.accountId??placeholder?.accountId??base.accountId:targets[targetKey],accountOverride:targetKey!=null};
     }
     const rows=occurrences.map(consolidate).concat(pending,data.scheduled.filter(i=>!claimed.has(i.id)).map(i=>{
         const source=i.sourceId||i.seriesId||i.incomeSourceId;
@@ -791,26 +800,37 @@ export function possibleDuplicateMovements(book){
     const aliases=new Map(incomes(book,book.metadata.cutoffDate,through,{includePending:true,includeSettled:true})
         .flatMap(i=>[i.id,...(i.aliases||[])].map(alias=>[alias,i.id])));
     const reviewed=book.settings.reviewedDuplicateMovements;
-    const decisions=new Set(Array.isArray(reviewed)?reviewed:[]), groups=new Map(), pairs=[];
+    const decisions=new Set(Array.isArray(reviewed)?reviewed:[]), groups=new Map(), recurringGroups=new Map(), pairs=[];
     for(const t of book.transactions){
         if(t.historical||t.voided||t.adjustment||t.reconciliationOnly||t.cardAction==='ledger_adjustment')continue;
         const key=JSON.stringify([t.date,t.type,t.amount,t.accountId,t.toAccountId,t.cardId,t.debitCardId,t.cardAction,
             t.affectsBalance===false,t.promoAction,t.purchaseId,t.refundDestination]);
+        const income=t.incomeId&&(aliases.get(t.incomeId)||t.incomeId);
+        const regular=t.type==='income'&&t.affectsBalance!==false&&!t.cardAction&&!t.promoAction;
+        const recurringKey=regular&&typeof income==='string'&&income.startsWith('income:')?JSON.stringify([income,t.amount,t.accountId]):null;
         const candidates=groups.get(key)||[];
-        for(const other of candidates){
+        const recurring=recurringKey?recurringGroups.get(recurringKey)||[]:[];
+        for(const other of new Set([...candidates,...recurring])){
             const pair=duplicatePairKey(t.id,other.id);
-            if(decisions.has(pair)||t.reference&&other.reference&&t.reference!==other.reference)continue;
+            if(decisions.has(pair))continue;
             if(['salaryBatchId','settlementBatchId','goalPurchaseId'].some(field=>t[field]&&t[field]===other[field]))continue;
-            const income=t.incomeId&&(aliases.get(t.incomeId)||t.incomeId);
             const otherIncome=other.incomeId&&(aliases.get(other.incomeId)||other.incomeId);
+            const sameRecurring=recurringKey&&income===otherIncome;
+            if(!sameRecurring&&t.reference&&other.reference&&t.reference!==other.reference)continue;
             if(income&&otherIncome&&income!==otherIncome||t.obligationId&&other.obligationId&&t.obligationId!==other.obligationId)continue;
             const label=incomeWords(t.description||t.name);
-            const evidence=(t.reference&&t.reference===other.reference)||(income&&income===otherIncome)
+            const unlinkedReceipt=regular&&t.date===other.date&&Boolean(income)!==Boolean(otherIncome)
+                &&(income||otherIncome)?.startsWith?.('income:');
+            const evidence=(t.reference&&t.reference===other.reference)||(income&&income===otherIncome)||unlinkedReceipt
                 ||(t.obligationId&&t.obligationId===other.obligationId)||(label&&label===incomeWords(other.description||other.name));
             if(evidence)pairs.push({id:pair,first:other,second:t});
         }
         candidates.push(t);
         groups.set(key,candidates);
+        if(recurringKey){
+            recurring.push(t);
+            recurringGroups.set(recurringKey,recurring);
+        }
     }
     return pairs;
 }
@@ -822,9 +842,12 @@ export function reconcileDuplicateMovement(book,pairId,decision){
     if(decision==='distinct'){
         (next.settings.reviewedDuplicateMovements??=[]).push(pairId);
     }else if([pair.first.id,pair.second.id].includes(decision)){
-        const keep=decision===pair.first.id?pair.second:pair.first;
+        const keepId=decision===pair.first.id?pair.second.id:pair.first.id;
         undo(next,decision);
-        if(next.transactions.find(t=>t.id===keep.id).voided)throw Error('Los movimientos pertenecen al mismo lote');
+        const keep=next.transactions.find(t=>t.id===keepId), duplicate=next.transactions.find(t=>t.id===decision);
+        if(keep.voided)throw Error('Los movimientos pertenecen al mismo lote');
+        duplicate.duplicateOf=keep.id;
+        if(keep.type==='income'&&!keep.incomeId&&duplicate.incomeId)keep.incomeId=duplicate.incomeId;
     }else throw Error('Elegí una resolución');
     return next;
 }
