@@ -194,3 +194,60 @@ test('conservar el asiento sin enlace conserva también la imputación del cobro
     assert.equal(i.collected,original.amount);
     assert.equal(E.possibleDuplicateMovements(next).length,0);
 });
+
+test('los aliases históricos convergen en la misma revisión aun con fechas y cuentas diferentes',()=>{
+    const s=example();
+    s.accounts.push({id:'other-bank',name:'Otra cuenta ficticia',openingBalance:0});
+    const valid=s.transactions[0], amount=valid.amount;
+    s.transactions.push({...valid,id:'duplicate-cross-account',incomeId:'advance-old',
+        accountId:'other-bank',date:'2026-01-07',reference:'Importación ficticia'});
+    const before=E.forecast(s,'2026-01-08',2)[0];
+    const [pair]=E.possibleDuplicateMovements(s);
+    assert.equal(pair.incomeId,'income:ips-anticipo:2026-01');
+    assert.ok(E.projectionReviews(s,'2026-02-01','2026-02-28').some(i=>i.id==='transaction-duplicates'));
+    assert.equal(E.accountBalance(s,'other-bank'),amount);
+    assert.equal(E.incomes(s,from,through,options).find(i=>i.id===pair.incomeId).collected,2*amount);
+
+    const next=E.reconcileDuplicateMovement(s,pair.id,'duplicate-cross-account');
+    const after=E.forecast(next,'2026-01-08',2)[0], income=E.incomes(next,from,through,options).find(i=>i.id===pair.incomeId);
+    assert.equal(after.bankBalance,before.bankBalance-amount);
+    assert.equal(E.accountBalance(next,'other-bank'),0);
+    assert.equal(income.collected,amount);
+    assert.equal(income.remaining,0);
+    assert.equal(E.possibleDuplicateMovements(next).length,0);
+    assert.deepEqual(next.transactions[0],valid);
+    assert.equal(next.transactions.at(-1).duplicateOf,valid.id);
+    assert.equal(next.transactions.length,s.transactions.length);
+});
+
+test('dos abonos parciales iguales o un cobro superior aislado no se confunden con duplicados',()=>{
+    const s=example();
+    const first=s.transactions[0];
+    first.amount=40000;
+    s.incomes.scheduled.find(i=>i.id==='advance-old').status='expected';
+    s.transactions.push({...first,id:'second-partial',incomeId:'advance-old',reference:'Comprobante distinto'});
+    assert.equal(E.possibleDuplicateMovements(s).length,0);
+    const lookup=()=>E.incomes(s,from,through,options).find(i=>i.id==='income:ips-anticipo:2026-01');
+    assert.equal(lookup().state,'partial');
+    assert.equal(lookup().remaining,20000);
+    s.transactions.pop();
+    first.amount=115000;
+    assert.equal(lookup().state,'received');
+    assert.equal(lookup().collected,115000);
+    assert.equal(E.possibleDuplicateMovements(s).length,0);
+});
+
+test('una referencia repetida detecta dos abonos parciales y reabre lo pendiente al anular uno',()=>{
+    const s=example(), first=s.transactions[0];
+    first.amount=40000;
+    first.reference='Comprobante repetido';
+    s.incomes.scheduled.find(i=>i.id==='advance-old').status='expected';
+    s.transactions.push({...first,id:'duplicate-partial',incomeId:'advance-old',date:'2026-01-08'});
+    const [pair]=E.possibleDuplicateMovements(s);
+    assert.ok(pair);
+    const distinct=E.reconcileDuplicateMovement(s,pair.id,'distinct');
+    assert.equal(E.balance(distinct),E.balance(s));
+    assert.equal(E.possibleDuplicateMovements(distinct).length,0);
+    const corrected=E.reconcileDuplicateMovement(s,pair.id,'duplicate-partial');
+    assert.equal(E.incomes(corrected,from,through,options).find(i=>i.id===pair.incomeId).remaining,60000);
+});
