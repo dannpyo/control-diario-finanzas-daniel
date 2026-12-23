@@ -109,7 +109,7 @@ function dashboard(v) {
         +section('Cómo se calcula el disponible seguro',row('Compromisos esenciales',M(v.commitments))
         +row('Presupuestos protegidos',M(v.budgetReserve))+row('Reservas adicionales',M(v.virtual))+row('Respaldo de compras por fuera de compromisos',M(v.cardReserve))
         +row('Compromisos posteriores dentro de 30 días',M(later))+row('Saldo proyectado a 30 días',M(projected),'Incluye cobros previstos y asignaciones del plan')
-        +row('Colchón de seguridad',M(s.settings.safetyBuffer||0))+btn('Sueldo con débitos automáticos','salary')+btn('Calendario y proyección','calendar'));
+        +row('Colchón de seguridad',M(s.settings.safetyBuffer||0))+btn('Sueldo con descuentos','salary')+btn('Calendario y proyección','calendar'));
 }
 
 const toolTile = ([name,caption,action,glyph,id='']) =>
@@ -285,7 +285,7 @@ function duplicateReceiptRow(t){
 function expectedIncomeView() {
     const rows=incomeRows(), list=rows.filter(i=>incomeFilter==='all'||incomeFilter==='pending'&&i.remaining>0&&i.state!=='review'
         ||i.state===incomeFilter||incomeFilter==='review'&&i.duplicatePairs.length);
-    const amounts=E.salaryBreakdown(s,rows,E.addDays(d,90));
+    const amounts=E.salaryBreakdown(s,rows);
     const sources=s.incomes.fixed.map(i=>{
         const concepts=(i.payouts||[]).map((p,index)=>E.recurringPayoutConcept(i,p,index)).filter(Boolean);
         return row(i.name||i.id,'',concepts.map(key=>E.recurringIncomeConcepts[key]).join(' · ')||'Fuente heredada sin concepto asignado')
@@ -299,14 +299,15 @@ function expectedIncomeView() {
         +(list.length?list.map(i=>row(i.name,M(i.remaining),[D(i.date)||'Sin fecha prevista',
             i.state==='received'&&i.collected>i.amount&&!i.duplicatePairs.length?'Cobrado por encima de lo previsto':incomeStatus[i.state],incomeDestination(i),
             'Estimado '+M(i.estimatedAmount),i.invoicedAmount!=null?'Facturado '+M(i.invoicedAmount):null,'Cobrado '+M(i.collected),i.review].filter(Boolean).join(' · '))
-            +((amounts.get(i.id).forecast||amounts.get(i.id).paid)?row('Retenciones sobre '+i.name,M(amounts.get(i.id).forecast+amounts.get(i.id).paid),
-                'Neto pendiente '+M(amounts.get(i.id).netRemaining)+' · acreditado '+M(amounts.get(i.id).credited)):'')
+            +(amounts.get(i.id).paid?row('Descuentos confirmados · '+i.name,M(amounts.get(i.id).paid),
+                'Acreditado '+M(amounts.get(i.id).credited)):'')
             +i.duplicatePairs.map(p=>'<div class="entry"><strong>Posible cobro duplicado</strong>'
                 +duplicateReceiptRow(p.first)+duplicateReceiptRow(p.second)
                 +btn('Revisar cobros duplicados','movement-duplicate',p.id)+'</div>').join('')
             +'<div class="actions">'+btn('Editar este mes','plan-income',i.id)
             +(i.review?btn('Conciliar previsión','income-review',i.id):'')
             +(i.remaining&&!i.review?btn('Confirmar cobro','receive',i.id)+btn('Cambiar destino','income-target',i.id):'')
+            +(i.conceptId?.startsWith('mspbs-')?btn('Conciliar sueldo con descuentos','salary',i.id):'')
             +((!['cancelled','review'].includes(i.state)||i.review===awaitingReceipt)?btn('Vincular ingreso registrado','income-link',i.id):'')
             +'</div>').join(''):'<p>Sin ingresos para este filtro.</p>')
         +(sources?'<details><summary>Fuentes recurrentes</summary>'+sources+'</details>':''));
@@ -876,14 +877,53 @@ function editBudget(id){
             await commit(next);return true;
         });
 }
-function salary(selected){let candidates=E.obligations(s,E.addDays(d,45)).filter(o=>o.automatic&&(o.dueDate?.slice(0,7)===d.slice(0,7)||selected&&o.salaryOccurrenceId&&E.withholdingMatches(o,selected)));let expected=E.incomes(s,d,E.addDays(d,45),{includePending:true});open('Sueldo y débitos confirmados',`<p>Introducí el importe efectivamente acreditado después de débitos. Marcá solamente los débitos que figuran realizados en el banco. Se registra el ingreso antes de esos débitos y cada pago asociado, sin alterar el neto recibido.</p>`+select('basis','Base del importe',[['net','Acreditación efectiva'],['gross','Antes de retenciones']])+fld('amount','Importe confirmado','number','','required min="0"')+select('account','Cuenta',accounts(),selected?.accountId)+select('income','Ingreso previsto asociado',[['','Sin asociar'],...expected.map(x=>[x.id,x.name+' '+x.date])],selected?.id)+fld('date','Fecha efectiva','date',d,'required')+candidates.map((o,i)=>`<label><input type="checkbox" name="sel${i}"> ${esc(o.name)} · ${esc(D(o.dueDate))}</label>`+fld('amt'+i,'Débito efectivamente aplicado','number',o.remaining,'min="0"')).join(''),async f=>{if(f.date>d)throw Error('Fecha futura');let debits=candidates.map((o,i)=>({o,amount:Number(f['amt'+i]),chosen:f['sel'+i]})).filter(x=>x.chosen);await commit(E.recordSalary(s, {
-    amount:Number(f.amount),amountMode:f.basis,sourceId:expected.find(i=>i.id===f.income)?.sourceId, date:f.date, accountId:f.account, incomeId:f.income||undefined,
-    description:'Sueldo antes de débitos confirmados'
-}, debits.map(({o,amount})=>({amount,obligationId:o.id,description:o.name+' · débito automático'}))));
-tab='Recomendaciones';render();return true});
+function salary(selected){
+    const candidates=E.salaryDebitOptions(s,d);
+    const expected=E.incomes(s,d,E.addDays(d,90),{includePending:true,includeSettled:true})
+        .filter(i=>i.id===selected?.id||i.remaining&&!i.review||i.receiptIds.some(id=>s.transactions.some(t=>t.id===id&&E.canReconcileSalaryReceipt(t))));
+    const existing=s.transactions.filter(E.canReconcileSalaryReceipt).reverse();
+    open('Sueldo y descuentos confirmados',
+        '<p>Marcá únicamente las cuotas que aparecen descontadas en el comprobante. Si la acreditación ya está registrada, seleccionala para conciliarla sin cambiar el saldo bancario.</p>'
+        +select('existing','Acreditación',[['','Registrar una acreditación nueva'],...existing.map(t=>[t.id,
+            [D(t.date),t.description||'Ingreso',incomeDestination(t),M(t.amount)].join(' · ')])])
+        +select('basis','Base del importe',[['net','Acreditación efectiva'],['gross','Antes de préstamos']])
+        +fld('amount','Importe confirmado','number','','min="0" step="1"')
+        +select('account','Cuenta',accounts(),selected?.accountId)
+        +select('income','Ingreso previsto asociado',[['','Sin asociar'],...expected.map(x=>[x.id,x.name+' '+x.date])],selected?.id)
+        +fld('date','Fecha efectiva','date',d,'required')
+        +candidates.map((o,i)=>`<label><input type="checkbox" name="sel${i}"> ${esc(o.name)} · ${esc(D(o.dueDate)||'Sin vencimiento')}</label>`
+            +fld('amt'+i,'Descuento confirmado','number',o.remaining,'min="0" step="1"')).join(''),async f=>{
+            if(f.date>d)throw Error('Fecha futura');
+            if(!f.existing&&f.amount==='')throw Error('Indicá el importe acreditado');
+            const debits=candidates.flatMap((o,i)=>f['sel'+i]?[{obligationId:o.id,amount:Number(f['amt'+i]),
+                description:o.name+' · descuento confirmado'}]:[]);
+            const next=E.recordSalary(s,{amount:Number(f.amount),amountMode:f.basis,
+                date:f.date,accountId:f.account,incomeId:f.income||undefined,existingMovementId:f.existing||undefined,
+                description:'Sueldo antes de descuentos confirmados'},debits);
+            if(f.existing&&!confirm('¿Conciliar la acreditación con las cuotas seleccionadas? El saldo de la cuenta se conserva.'))return false;
+            await commit(next);
+            return true;
+        });
     $('f-income').addEventListener('change', event=>{
+        if($('f-existing').value)return;
         const target=expected.find(i=>i.id===event.target.value)?.accountId;
-        if(s.accounts.some(a=>a.id===target&&!a.archived)) $('f-account').value=target;
+        if(s.accounts.some(a=>a.id===target&&!a.archived))$('f-account').value=target;
+    });
+    $('f-existing').addEventListener('change', event=>{
+        const movement=existing.find(t=>t.id===event.target.value);
+        for(const field of ['basis','amount','account','date'])$('f-'+field).disabled=!!movement;
+        if(movement){
+            $('f-amount').value=movement.amount;
+            $('f-account').value=movement.accountId;
+            $('f-date').value=movement.date;
+            $('f-basis').value='net';
+            const linked=expected.find(i=>i.receiptIds.includes(movement.id));
+            if(linked)$('f-income').value=linked.id;
+        }else{
+            $('f-amount').value='';
+            $('f-date').value=d;
+            $('f-income').dispatchEvent(new Event('change'));
+        }
     });
 }
 async function act(a,id){
@@ -934,10 +974,9 @@ if(a==='movement-duplicate'){openMovementDuplicate(id);return}
 if(a==='history-state'){movementState=id;render();return}
 if(a==='history-type'){movementType=id;render();return}
 if(a==='projection-scenario'){projectionScenario=id;render();return}
-if(a==='projection'){projectionDays=Number(id);render();return}if(a==='promos'){tab='Promociones';render();return}if(a==='promo-detail'&&tab==='Calendario'){tab='Promociones';render()}if(a.startsWith('promo-'))return promo.action(a,id);if(a==='cards'){selectedCard=selectedDebit=null;go('Tarjetas');return}if(['newcard','cardedit','cardstatement','promotion','cardrefund','cardalerts','cardfee'].includes(a)){cardAction(a,id);return}if(a==='tab'){if(id==='Tarjetas')selectedCard=selectedDebit=null;if(id==='Obligaciones')return workspace.action('ob-list');go(id);return}if(a==='expense'||a==='income'||a==='transfer'){movement(a,{account:id||undefined});return}if(a==='salary'){salary();return}if(a==='simulate'){comparePurchase();return}if(a==='recommend'||a==='debts'||a==='calendar'||a==='goals'||a==='expected'||a==='subscriptions'||a==='settings'){tab={recommend:'Recomendaciones',debts:'Deudas',calendar:'Calendario',goals:'Objetivos',expected:'Ingresos previstos',subscriptions:'Suscripciones',settings:'Configuración'}[a];render();return}if(a==='pay'||a==='payrec'){let o=getOb(id);if(o){const amount=a==='payrec'?(E.recommend(s,d).find(x=>x.id===id)?.recommended??0):o.remaining;if(amount)movement('expense',{ob:id,amount,name:o.name})}return}if(a==='receive'){
+if(a==='projection'){projectionDays=Number(id);render();return}if(a==='promos'){tab='Promociones';render();return}if(a==='promo-detail'&&tab==='Calendario'){tab='Promociones';render()}if(a.startsWith('promo-'))return promo.action(a,id);if(a==='cards'){selectedCard=selectedDebit=null;go('Tarjetas');return}if(['newcard','cardedit','cardstatement','promotion','cardrefund','cardalerts','cardfee'].includes(a)){cardAction(a,id);return}if(a==='tab'){if(id==='Tarjetas')selectedCard=selectedDebit=null;if(id==='Obligaciones')return workspace.action('ob-list');go(id);return}if(a==='expense'||a==='income'||a==='transfer'){movement(a,{account:id||undefined});return}if(a==='salary'){salary(id?incomeRows().find(i=>i.id===id):undefined);return}if(a==='simulate'){comparePurchase();return}if(a==='recommend'||a==='debts'||a==='calendar'||a==='goals'||a==='expected'||a==='subscriptions'||a==='settings'){tab={recommend:'Recomendaciones',debts:'Deudas',calendar:'Calendario',goals:'Objetivos',expected:'Ingresos previstos',subscriptions:'Suscripciones',settings:'Configuración'}[a];render();return}if(a==='pay'||a==='payrec'){let o=getOb(id);if(o){const amount=a==='payrec'?(E.recommend(s,d).find(x=>x.id===id)?.recommended??0):o.remaining;if(amount)movement('expense',{ob:id,amount,name:o.name})}return}if(a==='receive'){
     const i=pendingIncome().find(x=>x.id===id);
     if(i){
-        if(E.salaryBreakdown(s,[i],E.addDays(d,45)).get(i.id)?.forecast){salary(i);return;}
         const account=s.accounts.find(a=>a.id===i.accountId&&!a.archived);
         movement('income',{inc:id,amount:i.remaining,name:i.name,account:account?.id});
     }

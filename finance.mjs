@@ -341,11 +341,7 @@ export function scheduleEntries(book, from, through) {
     for (const o of E.obligations(book,through)) {
         append(o.dueDate,o.name,o.dueDateEstimated ? 'Fecha estimada' : 'Vencimiento',o.id,o.remaining);
         append(o.suggestedDate,o.name,'Pago planificado',o.id,o.remaining);
-        if(o.collectionMode==='salary_withheld_at_credit'){
-            const salary=upcoming.find(i=>i.sourceId===o.salarySourceId&&i.date.slice(0,7)===o.dueDate?.slice(0,7)
-                &&(o.salaryPayoutId==null||i.payoutId===o.salaryPayoutId));
-            append(salary?.date,o.name,'Retención al acreditar salario',o.id,o.remaining);
-        }else append(o.expectedDebitDate || (o.automatic ? o.dueDate : null),o.name,'Débito previsto',o.id,o.remaining);
+        append(o.expectedDebitDate || (o.automatic ? o.dueDate : null),o.name,'Débito previsto',o.id,o.remaining);
     }
     for (const t of book.transactions) {
         if (!t.voided && (t.obligationId || t.cardAction === 'payment')) {

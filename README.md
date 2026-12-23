@@ -139,7 +139,7 @@ Con Playwright y Chromium instalados, `python3 tests/browser_memberships.py` pru
 ## V2.5 · Planificación, conciliación, objetivos e informes
 
 - En **Ingresos previstos** se editan ocurrencias individuales. El importe facturado reemplaza la estimación para ese mes. El importe cobrado se calcula con los movimientos vinculados. Configurá los destinos habituales y los feriados locales al planificar guardias.
-- En **Inicio → Sueldo con débitos automáticos**, elegí si ingresás la acreditación efectiva o el importe anterior a la retención. Seleccioná las cuotas efectivamente descontadas. En la proyección, las retenciones se ubican en la fecha del ingreso asociado y el calendario conserva el vencimiento contractual.
+- En **Inicio → Sueldo con descuentos**, elegí si ingresás la acreditación efectiva o el importe anterior al descuento. Seleccioná las cuotas que el banco ya descontó. El calendario conserva el vencimiento contractual de cada cuota.
 - En **Tarjetas**, conciliá la deuda informada o registrá una liquidación parcial o total. La aplicación muestra la distribución del pago antes de confirmarlo. Las rutas inferidas de transferencias se verifican desde el historial de cuentas.
 - En **Presupuestos**, configurá ideal y máximo como serie, excepción mensual o plan del resto del mes. En **Planificación**, simulá cobros y pagos, revisá flujos por cuenta y compará estrategias de deuda. Las estimaciones dependen de los datos registrados.
 - En **Informes**, prepará una vista previa y descargá PDF A4 o texto sin conexión. El modo personal incluye objetivos privados. El modo compartido omite esos objetivos, sus pagos y los agregados de liquidez que podrían revelar sus importes.
@@ -211,7 +211,8 @@ En **Presupuestos → Editar** podés archivar solo un mes o archivar la serie d
 
 - En **Ingresos previstos**, editá la fuente para modificar su configuración recurrente y **Editar este mes** para corregir una ocurrencia. La facturación de guardias del mes reemplaza su estimación. Guardias y feriados permite configurar turnos, tarifas y escenarios.
 - En **Conciliar previsión**, indicá si un registro manual es independiente, si corresponde a un desembolso existente o si es una previsión duplicada. Para un depósito que ya está registrado, usá **Vincular ingreso registrado**. Para un depósito nuevo, usá **Confirmar cobro** e ingresá el importe recibido. Un cobro parcial conserva el saldo pendiente.
-- En **Sueldo con débitos automáticos**, verificá la ocurrencia salarial y las cuotas que constan en el comprobante. Podés ingresar el importe antes de retenciones financieras o el neto acreditado. El lote conserva el neto de cuenta y actualiza las cuotas. Si solo se conoce la institución salarial, verificá el reparto propuesto entre sus desembolsos.
+- Registrá un pago o débito bancario separado desde **Obligaciones**, en la cuota correspondiente. La proyección conserva los seis ingresos habituales antes del descuento del préstamo y cuenta cada cuota pendiente por separado, según su fecha de débito configurada o su vencimiento contractual.
+- Si el banco descontó las cuotas antes de depositar el sueldo, abrí **Conciliar sueldo con descuentos** junto al ingreso MSPBS, o **Sueldo con descuentos** desde Inicio. Elegí una acreditación ya registrada o ingresá una nueva por el neto acreditado. Marcá únicamente las cuotas que aparecen descontadas en el comprobante. Al conciliar una acreditación existente se mantiene su identificador y su efecto neto en el saldo. El historial muestra el sueldo antes de préstamos y los descuentos confirmados.
 
 ### Interpretar las proyecciones
 
