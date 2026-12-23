@@ -235,3 +235,7 @@ python tests/browser_v260.py --output docs/v260
 La prueba V2.6 actualiza una instalación V2.5.3 en Chromium, conserva el libro y el catálogo, activa el modo sin conexión y verifica pantallas táctiles de 320 y 390 px con modo claro y oscuro. Las capturas de ejemplo están en [docs/v260](docs/v260/).
 
 Para validar con extractos en el dispositivo, compará cada desembolso, retención y obligación con su fecha e importe confirmado y verificá que los totales mensuales cierren antes de usar la proyección para decidir un pago. Quedan pendientes la instalación en Android físico, una vista comparativa persistente de cambios por migración, la financiación de ahorro asignado a un mes distinto y la edición de precios documentados para todos los plazos en una misma comparación. La corrección de ciclos financiados con cuotas vinculadas sigue requiriendo conciliación manual.
+
+### Gasto cotidiano y replanificación
+
+En **Inicio → Gasto disponible**, configurá el importe esencial diario. Si el presupuesto se excedió, podés previsualizar y confirmar una replanificación con la liquidez real hasta el próximo ingreso. El nuevo límite conserva por separado el presupuesto mensual y su exceso. El desglose, las fórmulas y las pruebas se documentan en el [informe de gasto cotidiano](docs/gasto-cotidiano-v260.md).

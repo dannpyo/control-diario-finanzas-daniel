@@ -1,5 +1,5 @@
 import {budgetTypes,budgetType,budgetTransaction,isDaily,dailyPostings,budgetArchived,budgetDeletionBlocked} from './budget-policy.mjs';
-import {spendingPosition} from './daily-budget.mjs';
+import {prepareDailyReplan,spendingPosition} from './daily-budget.mjs';
 import * as Plan from './planning.mjs';
 import {planningUI} from './planning-ui.mjs';
 import {reportUI} from './reports.mjs';
@@ -41,16 +41,33 @@ function spendingCard(){
         <strong class="num">${period.amount==null?'—':M(period.amount)}</strong><small>Máximo disponible</small>
         <small>${esc(period.status)}</small></button>`;
     return '<section class="card daily-spending" aria-label="Gasto cotidiano">'
-        +metric('Puedo gastar hoy',x.today)+metric('Me queda esta semana',x.week)+'</section>';
+        +metric('Puedo gastar hoy',x.today)+metric('Me queda esta semana',x.week)
+        +(x.essential.liquidityShortfall?'<small class="bad daily-essential-alert">Faltan '+M(x.essential.liquidityShortfall)+' para necesidades esenciales</small>':'')
+        +'</section>';
 }
 function spendingBreakdown(){
     const x=spendingPosition(s,d);
     const cash=value=>value==null?'Por revisar':M(value);
     const warnings=x.review?'<p>Confirmá qué movimientos estaban incluidos al establecer el presupuesto restante.</p>':'';
     const movementTotals=x.joint&&!x.totals?.review
-        ?row('Consumo posterior al plan',M(x.totals.consumed))+row('Exceso sobre el máximo inicial',M(Math.max(0,-x.budgetMax)),'Sobre el ideal inicial '+M(Math.max(0,-x.budgetIdeal)))
+        ?row('Consumo posterior al plan',M(x.totals.consumed))+row('Exceso sobre el máximo inicial',M(Math.max(0,-x.totals.max)),'Sobre el ideal inicial '+M(Math.max(0,-x.totals.ideal)))
         :'';
-    return btn('Editar planificación cotidiana','daily-plan')+warnings
+    const history=(s.planning?.dailyReplans||[]).slice().reverse().map(p=>row('Plan desde '+D(p.asOf),M(p.max),
+        'Hasta '+D(p.through)+' · exceso original al confirmar '+M(p.original?.maxExcess||0)
+        +(p.closed?' · exceso del plan al reemplazarlo '+M(p.closed.maxExcess):''))).join('');
+    return btn('Editar planificación cotidiana','daily-plan')+btn('Editar esencial diario','daily-essential')
+        +(x.canReplan?btn('Replanificar hasta próximo cobro','daily-replan','','primary'):'')+warnings
+        +row('Exceso del presupuesto mensual original',M(Math.max(0,-x.original.max)),
+            'Sobre el ideal original '+M(Math.max(0,-x.original.ideal)))
+        +(x.replan?row('Exceso del plan hasta el próximo cobro',M(Math.max(0,-x.replan.max)),
+            'Al confirmar se arrastraba un exceso de '+M(x.replan.plan.original?.maxExcess??0))
+            +row('Consumido del plan hasta el próximo cobro',M(x.replan.consumed),'Vigente hasta '+D(x.through)):'')
+        +(history?'<details><summary>Historial de replanificaciones</summary>'+history+'</details>':'')
+        +row('Esencial diario',M(x.essential.daily),'Para alimentación, transporte y necesidades básicas. Incluido en el máximo.')
+        +row('Esencial disponible hoy',M(x.essential.available))
+        +(x.essential.daily?row('Déficit de liquidez para esenciales',M(x.essential.liquidityShortfall),
+            M(x.essential.need)+' para '+x.essential.days+' días'):'')
+        +(x.essential.budgetShortfall?row('Necesidades fuera del máximo autorizado',M(x.essential.budgetShortfall)):'')
         +row('Ideal restante hoy',cash(x.today.ideal))+row('Máximo restante hoy',cash(x.today.max))
         +row('Ideal restante esta semana',cash(x.week.ideal))+row('Máximo restante esta semana',cash(x.week.max))
         +row('Gastado hoy',M(x.today.spent))+row('Gastado esta semana',M(x.week.spent),'Semana desde '+D(x.monday))
@@ -60,11 +77,17 @@ function spendingBreakdown(){
         +movementTotals
         +row('Liquidez para gasto cotidiano',M(x.liquidity))+row('Disponible sin comprometer ni presupuestar',M(x.nonCommitted))
         +row('Próximo ingreso previsto',x.next||'Sin fecha','Los cobros previstos se excluyen del saldo actual')
+        +row('Horizonte de liquidez',D(x.liquidityHorizon))
         +row('Días para distribuir',String(x.remainingDays),'Hasta '+D(x.through))
         +(x.fallback?'<p>Sin un cobro previsto se utiliza un horizonte de 30 días.</p>':'')
         +'<p>El restante se divide entre los días disponibles. El importe semanal usa los días de esta semana dentro del mismo horizonte. Los gastos del día y de la semana se muestran como referencia.</p>'
         +'<h3>Fondos protegidos</h3>'+row('Obligaciones y objetivos próximos',M(x.commitments))+row('Compras respaldadas con efectivo',M(x.cardReserve))
         +row('Ahorro y otras partidas protegidas',M(x.otherBudgets))+row('Reservas asignadas',M(x.virtual))+row('Colchón de seguridad',M(x.buffer))
+        +'<details><summary>Obligaciones antes del próximo cobro</summary>'
+        +(x.upcomingObligations.map(o=>row(o.name,M(o.remaining),
+            [o.dueDate&&'Vence '+D(o.dueDate),o.expectedDebitDate&&'Débito '+D(o.expectedDebitDate)].filter(Boolean).join(' · '))).join('')
+            +x.openingCommitments.map(o=>row(s.cards.find(c=>c.id===o.id)?.name||'Tarjeta',M(o.amount),'Saldo anterior')).join('')
+            ||'<p>Sin obligaciones pendientes antes del cobro.</p>')+'</details>'
         +'<h3>Deudas con cobros previstos</h3>'+(x.plannedDebts.map(p=>row(p.name,M(p.allocated),
             [p.source,p.date&&D(p.date),p.due&&'Vence '+D(p.due),p.risk].filter(Boolean).join(' · '))).join('')||'<p>Sin deudas asociadas a un cobro futuro.</p>')
         +'<h3>Presupuestos incluidos</h3>'+(x.rules.map(b=>row(b.name,b.review?'Por revisar':M(b.max),'Ideal '+M(b.idealLimit)+' · máximo '+M(b.maxLimit)
@@ -187,9 +210,9 @@ if(tab==='Datos pendientes') h=workspace.pendingView();
 if(tab==='Respaldos') h=backupsView();
 if(tab==='Presupuestos'){
 const spending=spendingPosition(s,d);
-const jointIds=new Set(spending.joint?spending.rules.map(b=>b.id):[]);
+const jointIds=new Set(spending.joint||spending.replan?spending.rules.map(b=>b.id):[]);
 const planned=v.budgets.filter(b=>!jointIds.has(b.id)).reduce((n,b)=>n+Math.max(0,b.maxAmount-E.spent(s,b)),0)
-    +(spending.joint?Math.max(0,spending.review?spending.joint.max:spending.budgetMax):0);
+    +(spending.joint||spending.replan?Math.max(0,spending.review?spending.joint.max:spending.budgetMax):0);
 const jointly=Math.max(0,v.raw+v.budgetReserve);
 h=migrationBudgetReviews()+card('Presupuestos',btn(showArchivedBudgets?'Ver activos':'Ver archivados','budget-filter')+btn('Editar límite cotidiano conjunto','daily-plan')+row('Máximo restante de todos los presupuestos',M(planned))+row('Disponibilidad conjunta hasta próximo cobro',M(jointly))
 +row('Máximo sin financiar',M(Math.max(0,planned-jointly)))+(showArchivedBudgets?archivedBudgetRows():v.budgets.map(b=>`<div class="row budget-${E.spent(s,b)>b.maxAmount?'over':E.spent(s,b)>b.idealAmount?'warn':'ok'}"><div>${esc(b.name)}<br><small>${esc(budgetTypes[budgetType(b)])} · Ideal ${M(b.idealAmount)} · Máximo ${M(b.maxAmount)} · Consumido ${M(E.spent(s,b))} · ${E.spent(s,b)>b.maxAmount?'Por encima del máximo':E.spent(s,b)>b.idealAmount?'Entre ideal y máximo':'Dentro del ideal'} · Restante al máximo ${M(Math.max(0,b.maxAmount-E.spent(s,b)))} · Exceso ${M(Math.max(0,E.spent(s,b)-b.maxAmount))} · Por día hasta próximo cobro ${M(Math.floor(E.budgetLeft(s,b)/(Math.round((Date.parse(v.horizon)-Date.parse(d))/86400000)+1)))}</small><progress max="${b.amount||1}" value="${E.spent(s,b)}"></progress>${btn('Editar','budget',b.id)}${btn('Ver gastos','budget-expenses',b.id)}</div><div class="num">${M(E.budgetLeft(s,b))}</div></div>`).join(''))+btn('+ Presupuesto','newbudget'));h+=card('Reservas virtuales',s.reserves.filter(r=>!r.released).map(r=>row(r.name||r.targetId,M(E.effectiveReserve(s,r)))+btn('Liberar','release',r.id)).join('')||'<p>Sin reservas explícitas.</p>')}
@@ -646,6 +669,48 @@ function baselineMovements(book,period,asOf,match,included){
         +'</details>';
 }
 
+function openDailyEssential(){
+    open('Esencial diario',fld('essential','Importe diario para necesidades básicas','number',s.settings.essentialDaily??0,'required min="0" step="1"')
+        +'<p>Esta referencia usa el máximo autorizado y la liquidez real del periodo.</p>',async f=>{
+        const next=structuredClone(s);
+        next.settings.essentialDaily=Number(f.essential);
+        await commit(next);
+        return true;
+    },'Guardar');
+}
+
+function openDailyReplan(){
+    const x=spendingPosition(s,d), initial=Math.min(x.liquidity,x.essential.need);
+    let preview=null;
+    open('Replanificar gasto cotidiano',
+        row('Liquidez para gasto cotidiano',M(x.liquidity),'Hasta '+D(x.liquidityHorizon))
+        +row('Exceso del presupuesto mensual original',M(Math.max(0,-x.original.max)))
+        +fld('ideal','Ideal del nuevo plan','number',initial,'required min="0" step="1"')
+        +fld('max','Máximo del nuevo plan','number',initial,'required min="0" step="1"')
+        +'<div id="daily-replan-preview" aria-live="polite"></div>',async f=>{
+            const ideal=Number(f.ideal),max=Number(f.max);
+            if(preview?.source===s&&preview.date===d&&preview.ideal===ideal&&preview.max===max){
+                await commit(preview.next);
+                return true;
+            }
+            const next=prepareDailyReplan(s,d,{ideal,max});
+            const plan=spendingPosition(next,d);
+            $('daily-replan-preview').innerHTML=row('Ideal autorizado hoy',M(plan.today.ideal))
+                +row('Máximo autorizado hoy',M(plan.today.max))
+                +row('Máximo autorizado esta semana',M(plan.week.max))
+                +row('Déficit de liquidez para esenciales',M(plan.essential.liquidityShortfall));
+            preview={source:s,date:d,ideal,max,next};
+            $('submit').textContent='Confirmar replanificación';
+            return false;
+        },'Ver vista previa');
+    $('daily-replan-preview').parentElement.addEventListener('input',function reset(event){
+        if(!$('daily-replan-preview')){event.currentTarget.removeEventListener('input',reset);return;}
+        preview=null;
+        $('submit').textContent='Ver vista previa';
+        $('daily-replan-preview').textContent='';
+    });
+}
+
 function openDailyPlan(period=d.slice(0,7)){
     const prior=s.planning?.dailyBudgets?.[period];
     const captured=new Map((prior?.baselineMovements||[]).map(t=>[t.id,t.amount]));
@@ -931,6 +996,8 @@ if(a==='income-filter'){incomeFilter=id;render();return}
 if(a==='income-link'||a==='income-review'){reconcileIncome(a,id);return}
 if(a==='budget-filter'){showArchivedBudgets=!showArchivedBudgets;render();return}
 if(['budget-archive','budget-unarchive','budget-archive-series','budget-resume-series','budget-delete'].includes(a))return manageBudget(a,id);
+if(a==='daily-essential'){openDailyEssential();return}
+if(a==='daily-replan'){openDailyReplan();return}
 if(a==='daily-plan'){openDailyPlan(id||d.slice(0,7));return}
 if(a==='budget-review'){openBudgetReview(id);return}
 if(a==='tx-history'){go('Movimientos');return}
