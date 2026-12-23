@@ -432,4 +432,8 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
 /* Los controles dinámicos permanecen disponibles para restaurar sus valores. */
 #fields [hidden] { display: none; }
 
-.daily-essential-alert { grid-column: 1 / -1; }
+
+.daily-summary {grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;padding:4px 5px;font-size:.82rem}
+.daily-summary b {white-space:nowrap}
+.spending-section {margin-block:10px;border-top:1px solid var(--line);padding-top:8px}
+.spending-section > summary {cursor:pointer;font-weight:700;padding-block:6px}

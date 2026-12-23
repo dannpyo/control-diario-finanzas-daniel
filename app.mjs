@@ -36,72 +36,80 @@ const summaryTile = (title,amount,help) => `<div class="summary-tile"><small>${e
 
 function spendingCard(){
     const x=spendingPosition(s,d);
-    const metric=(title,period)=>`<button type="button" data-act="spending-details" class="daily-metric daily-${period.tone}">
-        <span>${title}</span><small>Ideal disponible <b>${period.ideal==null?'—':M(period.ideal)}</b></small>
-        <strong class="num">${period.amount==null?'—':M(period.amount)}</strong><small>Máximo disponible</small>
-        <small>${esc(period.status)}</small></button>`;
+    const untilPay=x.next&&x.through===x.liquidityHorizon;
+    const total=value=>x.today.max==null?null:Math.max(0,Math.min(value,x.liquidity));
+    const metric=(title,period,dates='')=>`<button type="button" data-act="spending-details" class="daily-metric daily-${period.tone}">
+        <span>${title}</span>${dates?`<small>${esc(dates)}</small>`:''}
+        <small class="daily-limit">Ideal <b>${period.ideal==null?'—':M(period.ideal)}</b></small>
+        <small>${x.replan&&period===x.today?'Máximo adicional':'Máximo autorizado'}</small>
+        <strong class="num">${period.max==null?'—':M(period.max)}</strong>
+        <small>${esc(x.replan&&period.status==='Dentro del ideal'?'Dentro del plan replanificado':period.status)}</small></button>`;
+    const horizon=untilPay?{...x.today,ideal:total(x.budgetIdeal),max:total(x.budgetMax)}:x.week;
     return '<section class="card daily-spending" aria-label="Gasto cotidiano">'
-        +metric('Puedo gastar hoy',x.today)+metric('Me queda esta semana',x.week)
-        +(x.essential.liquidityShortfall?'<small class="bad daily-essential-alert">Faltan '+M(x.essential.liquidityShortfall)+' para necesidades esenciales</small>':'')
+        +metric('Puedo gastar hoy',x.today)+metric(untilPay?'Hasta el próximo cobro':'Me queda esta semana',horizon,
+            untilPay?D(x.through)+' · '+x.remainingDays+(x.remainingDays===1?' día':' días'):'')
+        +(x.essential.daily?'<div class="daily-summary"><span>Esencial diario <b>'+M(x.essential.daily)+'</b></span>'
+            +(x.essential.liquidityShortfall?'<strong class="bad">Déficit de esenciales '+M(x.essential.liquidityShortfall)+'</strong>':'')+'</div>':'')
+        +(x.replan?'<div class="daily-summary">Gastado hoy <b>'+M(x.today.spent)+'</b></div>':'')
+        +(x.original.max<0||x.original.ideal<0?'<div class="daily-summary bad" role="status">Exceso del presupuesto mensual original <b>'
+            +M(x.original.max<0?-x.original.max:-x.original.ideal)+'</b> sobre el '+(x.original.max<0?'máximo':'ideal')+'</div>':'')
         +'</section>';
 }
 function spendingBreakdown(){
     const x=spendingPosition(s,d);
     const cash=value=>value==null?'Por revisar':M(value);
-    const warnings=x.review?'<p>Confirmá qué movimientos estaban incluidos al establecer el presupuesto restante.</p>':'';
-    const movementTotals=x.joint&&!x.totals?.review
-        ?row('Consumo posterior al plan',M(x.totals.consumed))+row('Exceso sobre el máximo inicial',M(Math.max(0,-x.totals.max)),'Sobre el ideal inicial '+M(Math.max(0,-x.totals.ideal)))
-        :'';
+    const disclosure=(title,body,expanded=false)=>`<details class="spending-section"${expanded?' open':''}><summary>${esc(title)}</summary>${body}</details>`;
     const history=(s.planning?.dailyReplans||[]).slice().reverse().map(p=>row('Plan desde '+D(p.asOf),M(p.max),
         'Hasta '+D(p.through)+' · exceso original al confirmar '+M(p.original?.maxExcess||0)
         +(p.closed?' · exceso del plan al reemplazarlo '+M(p.closed.maxExcess):''))).join('');
+    const nextDebts=x.plannedDebts.filter(p=>p.allocated>0&&p.date===x.next);
+    const debtRow=p=>row(p.name,M(p.allocated),
+        [p.source,p.due&&'Vence '+D(p.due),p.risk].filter(Boolean).join(' · '));
     return btn('Editar planificación cotidiana','daily-plan')+btn('Editar esencial diario','daily-essential')
-        +(x.canReplan?btn('Replanificar hasta próximo cobro','daily-replan','','primary'):'')+warnings
-        +row('Exceso del presupuesto mensual original',M(Math.max(0,-x.original.max)),
-            'Sobre el ideal original '+M(Math.max(0,-x.original.ideal)))
-        +(x.replan?row('Exceso del plan hasta el próximo cobro',M(Math.max(0,-x.replan.max)),
-            'Al confirmar se arrastraba un exceso de '+M(x.replan.plan.original?.maxExcess??0))
-            +row('Consumido del plan hasta el próximo cobro',M(x.replan.consumed),'Vigente hasta '+D(x.through)):'')
-        +(history?'<details><summary>Historial de replanificaciones</summary>'+history+'</details>':'')
-        +row('Esencial diario',M(x.essential.daily),'Para alimentación, transporte y necesidades básicas. Incluido en el máximo.')
-        +row('Esencial disponible hoy',M(x.essential.available))
-        +(x.essential.daily?row('Déficit de liquidez para esenciales',M(x.essential.liquidityShortfall),
-            M(x.essential.need)+' para '+x.essential.days+' días'):'')
-        +(x.essential.budgetShortfall?row('Necesidades fuera del máximo autorizado',M(x.essential.budgetShortfall)):'')
-        +row('Ideal restante hoy',cash(x.today.ideal))+row('Máximo restante hoy',cash(x.today.max))
-        +row('Ideal restante esta semana',cash(x.week.ideal))+row('Máximo restante esta semana',cash(x.week.max))
-        +row('Gastado hoy',M(x.today.spent))+row('Gastado esta semana',M(x.week.spent),'Semana desde '+D(x.monday))
-        +row('Presupuesto cotidiano restante',cash(x.review?null:x.budgetIdeal),
-            'Al ideal · máximo restante '+cash(x.review?null:x.budgetMax))
-        +(x.joint?row('Límite conjunto',M(x.joint.max),'Ideal '+M(x.joint.ideal)+(x.joint.asOf?' desde '+D(x.joint.asOf):'')):'')
-        +movementTotals
-        +row('Liquidez para gasto cotidiano',M(x.liquidity))+row('Disponible sin comprometer ni presupuestar',M(x.nonCommitted))
-        +row('Próximo ingreso previsto',x.next||'Sin fecha','Los cobros previstos se excluyen del saldo actual')
-        +row('Horizonte de liquidez',D(x.liquidityHorizon))
-        +row('Días para distribuir',String(x.remainingDays),'Hasta '+D(x.through))
-        +(x.fallback?'<p>Sin un cobro previsto se utiliza un horizonte de 30 días.</p>':'')
-        +'<p>El restante se divide entre los días disponibles. El importe semanal usa los días de esta semana dentro del mismo horizonte. Los gastos del día y de la semana se muestran como referencia.</p>'
-        +'<h3>Fondos protegidos</h3>'+row('Obligaciones y objetivos próximos',M(x.commitments))+row('Compras respaldadas con efectivo',M(x.cardReserve))
-        +row('Ahorro y otras partidas protegidas',M(x.otherBudgets))+row('Reservas asignadas',M(x.virtual))+row('Colchón de seguridad',M(x.buffer))
-        +'<details><summary>Obligaciones antes del próximo cobro</summary>'
-        +(x.upcomingObligations.map(o=>row(o.name,M(o.remaining),
-            [o.dueDate&&'Vence '+D(o.dueDate),o.expectedDebitDate&&'Débito '+D(o.expectedDebitDate)].filter(Boolean).join(' · '))).join('')
-            +x.openingCommitments.map(o=>row(s.cards.find(c=>c.id===o.id)?.name||'Tarjeta',M(o.amount),'Saldo anterior')).join('')
-            ||'<p>Sin obligaciones pendientes antes del cobro.</p>')+'</details>'
-        +'<h3>Deudas con cobros previstos</h3>'+(x.plannedDebts.map(p=>row(p.name,M(p.allocated),
-            [p.source,p.date&&D(p.date),p.due&&'Vence '+D(p.due),p.risk].filter(Boolean).join(' · '))).join('')||'<p>Sin deudas asociadas a un cobro futuro.</p>')
-        +'<h3>Presupuestos incluidos</h3>'+(x.rules.map(b=>row(b.name,b.review?'Por revisar':M(b.max),'Ideal '+M(b.idealLimit)+' · máximo '+M(b.maxLimit)
-            +' · consumido '+M(b.spent)+' · ideal restante '+M(b.ideal))).join('')||'<p>Sin presupuestos cotidianos configurados.</p>')
-        +'<h3>Presupuestos excluidos</h3>'+(x.excluded.map(b=>row(b.name,budgetTypes[b.type],
-            'Ideal '+M(b.ideal)+' · máximo '+M(b.max)+' · consumido '+M(b.spent))).join('')||'<p>Sin partidas excluidas.</p>')
-        +'<h3>Excesos mensuales por categoría</h3>'+(x.excesses.map(b=>row(b.name,M(b.max),'Sobre el ideal '+M(b.ideal))).join('')||'<p>Sin excesos por categoría.</p>');
+        +(x.canReplan?btn('Replanificar hasta próximo cobro','daily-replan','','primary'):'')
+        +disclosure('Presupuesto cotidiano',
+            (x.review?'<p>Confirmá qué movimientos estaban incluidos al establecer el presupuesto restante.</p>':'')
+            +row('Gastado hoy',M(x.today.spent))+row('Gastado esta semana',M(x.week.spent),'Desde '+D(x.monday))
+            +row('Ideal restante hoy',cash(x.today.ideal))+row('Máximo restante hoy',cash(x.today.max),x.replan?'Importe adicional autorizado':'')
+            +row('Ideal restante esta semana',cash(x.week.ideal))+row('Máximo restante esta semana',cash(x.week.max),'Hasta '+D(x.weekEnd))
+            +row('Esencial diario',M(x.essential.daily),'Incluido en el máximo autorizado')
+            +(x.essential.daily?row('Esencial disponible hoy',M(x.essential.available))
+                +row('Déficit de liquidez para esenciales',M(x.essential.liquidityShortfall),M(x.essential.need)+' para '+x.essential.days+' días'):'')
+            +(x.essential.budgetShortfall?row('Necesidades fuera del máximo autorizado',M(x.essential.budgetShortfall)):'')
+            +row('Presupuesto cotidiano restante',cash(x.review?null:x.budgetIdeal),'Al ideal · máximo restante '+cash(x.review?null:x.budgetMax))
+            +(x.rules.length?'<details><summary>Categorías incluidas</summary>'+x.rules.map(b=>row(b.name,
+                b.review?'Por revisar':M(b.max),'Ideal '+M(b.idealLimit)+' · máximo '+M(b.maxLimit)+' · consumido '+M(b.spent))).join('')+'</details>':''),true)
+        +disclosure('Replanificación',
+            row('Exceso del presupuesto mensual original',M(Math.max(0,-x.original.max)),'Sobre el ideal original '+M(Math.max(0,-x.original.ideal)))
+            +(x.replan?row('Exceso del plan hasta el próximo cobro',M(Math.max(0,-x.replan.max)),
+                'Exceso original al confirmar '+M(x.replan.plan.original?.maxExcess??0))
+                +row('Consumido del plan hasta el próximo cobro',M(x.replan.consumed),'Vigente hasta '+D(x.through))
+                :'<p>Sin replanificación activa.</p>')
+            +(history?'<h3>Historial de replanificaciones</h3>'+history:''),!!x.replan)
+        +disclosure('Liquidez',
+            row('Liquidez no comprometida',M(x.nonCommitted),'Hasta '+D(x.liquidityHorizon)+' · excluye cobros futuros')
+            +row('Liquidez para gasto cotidiano',M(x.liquidity))+row('Próximo ingreso previsto',x.next||'Sin fecha')
+            +row('Días para distribuir',String(x.remainingDays),'Hasta '+D(x.through)))
+        +disclosure('Fondos protegidos',
+            row('Obligaciones y objetivos próximos',M(x.commitments))+row('Compras respaldadas con efectivo',M(x.cardReserve))
+            +row('Ahorro y otras partidas protegidas',M(x.otherBudgets))+row('Reservas asignadas',M(x.virtual))+row('Colchón de seguridad',M(x.buffer)))
+        +disclosure('Obligaciones antes del próximo cobro',
+            (x.upcomingObligations.map(o=>row(o.name,M(o.remaining),
+                [o.dueDate&&'Vence '+D(o.dueDate),o.expectedDebitDate&&'Débito '+D(o.expectedDebitDate)].filter(Boolean).join(' · '))).join('')
+                +x.openingCommitments.map(o=>row(s.cards.find(c=>c.id===o.id)?.name||'Tarjeta',M(o.amount),'Saldo anterior')).join('')
+                ||'<p>Sin obligaciones pendientes antes del cobro.</p>'))
+        +disclosure('Obligaciones financiadas con el próximo cobro',
+            nextDebts.map(debtRow).join('')||'<p>Sin obligaciones asignadas a este cobro.</p>')
+        +disclosure('Excesos por categoría',
+            (x.excesses.map(b=>row(b.name,M(b.max),'Sobre el ideal '+M(b.ideal))).join('')||'<p>Sin excesos por categoría.</p>')
+            +(x.excluded.length?'<h3>Categorías fuera del gasto cotidiano</h3>'+x.excluded.map(b=>row(b.name,budgetTypes[b.type],'Consumido '+M(b.spent))).join(''):''));
 }
 
 function dashboard(v) {
     const balance = `<section class="card hero">
         <div class="hero-top"><span>${icon('wallet')} Saldo consolidado real</span><small>${D(d)}</small></div>
         <div class="big num" id="balance">${M(v.balance)}</div>
-        <div class="hero-safe"><span>Disponible seguro</span><strong class="num" id="safe">${M(v.safe)}</strong></div>
+        <div class="hero-safe"><span>Liquidez no comprometida</span><strong class="num" id="safe">${M(v.safe)}</strong></div>
         <small>Hasta el ${D(v.horizon)} · cobros futuros excluidos</small>
     </section>`;
     const end=E.addDays(d,30);
@@ -129,7 +137,7 @@ function dashboard(v) {
     const recent=[...s.transactions].filter(t=>!t.historical&&!t.voided).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,3);
     const recentView=recent.length?section('Movimientos recientes',recent.map(t=>workspace.transactionRow(t)).join('')+btn('Ver historial','tx-history')):'';
     return spendingCard()+balance+homeAccounts+migrationBudgetReviews()+deficit+actions+recentView+commitments+income+budgets+cards+tools+goals
-        +section('Cómo se calcula el disponible seguro',row('Compromisos esenciales',M(v.commitments))
+        +section('Cómo se calcula la liquidez no comprometida',row('Compromisos esenciales',M(v.commitments))
         +row('Presupuestos protegidos',M(v.budgetReserve))+row('Reservas adicionales',M(v.virtual))+row('Respaldo de compras por fuera de compromisos',M(v.cardReserve))
         +row('Compromisos posteriores dentro de 30 días',M(later))+row('Saldo proyectado a 30 días',M(projected),'Incluye cobros previstos y asignaciones del plan')
         +row('Colchón de seguridad',M(s.settings.safetyBuffer||0))+btn('Sueldo con descuentos','salary')+btn('Calendario y proyección','calendar'));
@@ -433,7 +441,7 @@ function movement(type,opts={}){const v=E.overview(s,d),budgetOptions=[['','Sin 
 if(opts.inc&&t.amount>(pendingIncome().find(i=>i.id===opts.inc)?.remaining||0))
     throw Error('El importe supera el saldo previsto. Actualizá la ocurrencia con el importe confirmado.');
 t.paymentMethod=f.method||undefined;let warnings=[];let instrument=promo.instFor(f.method);if(f.method?.startsWith('card:')){t.cardId=f.method.slice(5);t.cardAction='purchase';}if(f.method?.startsWith('debitcard:')){if(!promo.canUseDebit(instrument))throw Error('La tarjeta de débito necesita una cuenta activa. Actualizá el vínculo en Mis tarjetas.');
-t.debitCardId=instrument.id;t.accountId=instrument.accountId;}let p=promo.find(f.promo);if(p){let q=P.quote(s,p,instrument,{amount:t.amount,date:t.date,category:t.category,merchant:f.merchant,branch:f.branch,time:f.time,wallet:f.wallet,...promo.paymentContext(f)});if(!q.valid)throw Error('Promoción incompatible con los datos registrados. Registrá el gasto sin promoción si ya se realizó.');if(!confirm('Verificá condiciones y cargo real. Beneficio potencial '+M(q.benefit)+'\n'+q.warnings.join(' · ')+'\n¿Confirmás que el descuento directo coincide con el comprobante?'))return false;Object.assign(t,P.purchaseFields(p,q,t.amount,t.date));t.amount=q.charge;}else if(f.promo){let p=(s.promotions||[]).find(x=>x.id===f.promo);if(!p||p.cardId!==t.cardId)throw Error('Promoción de otra tarjeta');let q=E.promotionQuote(p,t.amount,t.date,t.category,s);if(!q.valid)throw Error('Promoción fuera de condiciones registradas');if(!confirm('¿Confirmaste las condiciones y el cargo real?'))return false;Object.assign(t,{originalAmount:t.amount,amount:q.charge,promotionId:p.id,discountAmount:p.type==='discount'?q.benefit:0,expectedRefund:p.type==='rebate'?q.benefit:0});}if(t.cardId)warnings=E.purchaseWarnings(s,t);let after=E.simulate(s,t,d),before=E.overview(s,d);let min=Math.min(...E.forecast(E.addMovement(structuredClone(s),t),d,30).map(x=>x.cash));if(opts.sim){$('feedback').textContent=`Saldo posterior ${M(after.balance)} · disponible seguro ${M(after.safe)} · mínimo proyectado ${M(min)}${after.raw<0?' · ALERTA: déficit '+M(-after.raw):''}`;return false}if(warnings.length&&!confirm(warnings.join('\n')+'\n¿Registrar consumo ya realizado?'))return false;if(type!=='income'&&(after.raw<0&&after.raw<before.raw||min<0)&&!confirm(`Advertencia: saldo libre proyectado ${M(after.raw)}; mínimo estimado ${M(min)}. ¿Registrar igualmente?`))return false;let c=structuredClone(s);E.addMovement(c,t);await commit(c,t.debitCardId?{guard:promo.revisionGuard()}:undefined);if(type==='income'&&!opts.account){tab='Recomendaciones';render()}return true},opts.sim?'Simular':'Registrar');if(type==='expense'&&!opts.ob){const cat=$('f-category'),bud=$('f-budget');const sync=()=>{let label=cat.value,match=/combustible/i.test(label)?/combustible/i:/limpieza/i.test(label)?/limpieza/i:/suscrip/i.test(label)?/suscrip/i:/aliment|supermerc|restaur|salidas/i.test(label)?/cotidianos|alimentación/i:null;if(match){let o=v.budgets.find(b=>match.test(b.name));if(o)bud.value=o.id}};cat.onchange=sync;sync();
+t.debitCardId=instrument.id;t.accountId=instrument.accountId;}let p=promo.find(f.promo);if(p){let q=P.quote(s,p,instrument,{amount:t.amount,date:t.date,category:t.category,merchant:f.merchant,branch:f.branch,time:f.time,wallet:f.wallet,...promo.paymentContext(f)});if(!q.valid)throw Error('Promoción incompatible con los datos registrados. Registrá el gasto sin promoción si ya se realizó.');if(!confirm('Verificá condiciones y cargo real. Beneficio potencial '+M(q.benefit)+'\n'+q.warnings.join(' · ')+'\n¿Confirmás que el descuento directo coincide con el comprobante?'))return false;Object.assign(t,P.purchaseFields(p,q,t.amount,t.date));t.amount=q.charge;}else if(f.promo){let p=(s.promotions||[]).find(x=>x.id===f.promo);if(!p||p.cardId!==t.cardId)throw Error('Promoción de otra tarjeta');let q=E.promotionQuote(p,t.amount,t.date,t.category,s);if(!q.valid)throw Error('Promoción fuera de condiciones registradas');if(!confirm('¿Confirmaste las condiciones y el cargo real?'))return false;Object.assign(t,{originalAmount:t.amount,amount:q.charge,promotionId:p.id,discountAmount:p.type==='discount'?q.benefit:0,expectedRefund:p.type==='rebate'?q.benefit:0});}if(t.cardId)warnings=E.purchaseWarnings(s,t);let after=E.simulate(s,t,d),before=E.overview(s,d);let min=Math.min(...E.forecast(E.addMovement(structuredClone(s),t),d,30).map(x=>x.cash));if(opts.sim){$('feedback').textContent=`Saldo posterior ${M(after.balance)} · liquidez no comprometida ${M(after.safe)} · mínimo proyectado ${M(min)}${after.raw<0?' · ALERTA: déficit '+M(-after.raw):''}`;return false}if(warnings.length&&!confirm(warnings.join('\n')+'\n¿Registrar consumo ya realizado?'))return false;if(type!=='income'&&(after.raw<0&&after.raw<before.raw||min<0)&&!confirm(`Advertencia: saldo libre proyectado ${M(after.raw)}; mínimo estimado ${M(min)}. ¿Registrar igualmente?`))return false;let c=structuredClone(s);E.addMovement(c,t);await commit(c,t.debitCardId?{guard:promo.revisionGuard()}:undefined);if(type==='income'&&!opts.account){tab='Recomendaciones';render()}return true},opts.sim?'Simular':'Registrar');if(type==='expense'&&!opts.ob){const cat=$('f-category'),bud=$('f-budget');const sync=()=>{let label=cat.value,match=/combustible/i.test(label)?/combustible/i:/limpieza/i.test(label)?/limpieza/i:/suscrip/i.test(label)?/suscrip/i:/aliment|supermerc|restaur|salidas/i.test(label)?/cotidianos|alimentación/i:null;if(match){let o=v.budgets.find(b=>match.test(b.name));if(o)bud.value=o.id}};cat.onchange=sync;sync();
 const method=$('f-method'), account=$('f-account');
 const selectDebitAccount=()=>{
     const instrument=promo.instFor(method.value);
@@ -642,7 +650,7 @@ function refundDebit(id) {
     });
 }
 function comparePurchase(){const v=E.overview(s,d);open('¿Con qué tarjeta me conviene pagar?',fld('amount','Precio antes de promociones','number','','required min="1" step="1"')+select('account','Cuenta para respaldo',accounts())+select('category','Categoría',s.categories.map(x=>[x,x]))+select('budget','Presupuesto asociado',[['','Sin presupuesto'],...v.budgets.map(b=>[b.id,b.name])])+fld('merchant','Comercio','text','')+fld('branch','Sucursal','text','')+fld('date','Fecha de compra','date',d,'required')+fld('time','Hora','time')+fld('wallet','Billetera digital','text')+promo.paymentFields()+select('planned','Medio previsto',[['','Comparar todos'],['cash','Efectivo'],['debit','Débito'],...promo.instruments().map(c=>[c.method+':'+c.id,c.name])]),async f=>{let amount=Number(f.amount),base={amount,date:f.date,type:'expense',accountId:f.account,category:f.category,budgetId:f.budget||undefined};let choices=[['cash','Efectivo'],['debit','Débito']].map(([instrumentId,label])=>({instrumentId,label,charge:amount,benefit:0,final:amount,t:base,w:[]}));for(let c of promo.instruments().filter(c=>c.method==='credit'||promo.canUseDebit(c))){let list=[null,...promo.list().filter(p=>P.eligible(p,c)&&(!f.merchant||P.merchantMatches(p,f.merchant)))];for(let p of list){let q=p?P.quote(s,p,c,{amount,date:f.date,category:f.category,merchant:f.merchant,branch:f.branch,time:f.time,wallet:f.wallet,...promo.paymentContext(f)}):{charge:amount,final:amount,benefit:0,valid:true,warnings:[]};if(!q.valid)continue;let t={...base,amount:q.charge,...(c.method==='credit'?{cardId:c.id,cardAction:'purchase'}:{accountId:c.accountId,debitCardId:c.id})};let w=[...q.warnings,...(c.method==='credit'?E.purchaseWarnings(s,t):[])];if(p&&!f.merchant)w.push('Confirmar comercio');choices.push({instrumentId:(c.method||'credit')+':'+c.id,label:c.name+(p?' · '+p.merchant:''),...q,t,w,credit:c.method==='credit'?E.cardLedger(s,c).available:null,cycle:c.method==='credit'?(()=>{try{return E.cycle(c,f.date).due}catch{return 'Sin confirmar'}})():null})}}for(let c of s.cards){for(let p of (s.promotions||[]).filter(p=>p.cardId===c.id&&(!p.merchant||P.norm(p.merchant)===P.norm(f.merchant)))){let q=E.promotionQuote(p,amount,f.date,f.category,s);if(!q.valid)continue;let t={...base,amount:q.charge,cardId:c.id,cardAction:'purchase'};choices.push({instrumentId:(c.method||'credit')+':'+c.id,label:c.name+' · '+p.merchant+' (registro anterior)',...q,t,w:['Verificar condiciones de promoción anterior',...E.purchaseWarnings(s,t)],credit:E.cardLedger(s,c).available,cycle:(()=>{try{return E.cycle(c,f.date).due}catch{return 'Sin confirmar'}})()})}}for(let x of choices){try{x.after=E.simulate(s,x.t,d);if(x.after.raw<0)x.w.push('Déficit de liquidez');if(x.after.cardUnbacked>0)x.w.push('Consumos sin respaldo');let b=v.budgets.find(b=>b.id===f.budget);if(b&&x.charge>E.budgetLeft(s,b))x.w.push('Supera el presupuesto asignado');if(f.date>d)x.w.push('Fecha futura: confirmar saldo y presupuesto ese día')}catch(e){x.w.push(e.message)}}const selected=choices.filter(x=>!f.planned||x.instrumentId===f.planned);
-let best=selected.filter(x=>!x.w.length&&x.after).sort((a,b)=>a.final-b.final||a.charge-b.charge)[0];$('feedback').innerHTML=`<p><strong>${best?'Sugerencia condicionada: '+esc(best.label):'Ninguna opción segura con los datos actuales.'}</strong></p>`+selected.map(x=>`<div class="card"><strong>${esc(x.label)}</strong>${row('Cargo / respaldo necesario',M(x.charge))}${row('Beneficio potencial',M(x.benefit))}${row('Costo final potencial',M(x.final))}${x.remaining!=null?row('Tope de beneficio restante',M(x.remaining)):''}${x.purchaseRemaining!=null?row('Tope de compras restante',M(x.purchaseRemaining)):''}${x.credit!=null?row('Crédito calculado',M(x.credit))+row('Pago estimado',x.cycle):''}${x.after?row('Disponible seguro posterior',M(x.after.safe))+row('Saldo bancario posterior',M(x.after.balance)):''}${x.w.map(w=>`<p class="bad">${esc(w)}</p>`).join('')}</div>`).join('')+'<p>No se registró ningún gasto. Las promociones no son garantía de beneficio.</p>';return false},'Comparar')}
+let best=selected.filter(x=>!x.w.length&&x.after).sort((a,b)=>a.final-b.final||a.charge-b.charge)[0];$('feedback').innerHTML=`<p><strong>${best?'Sugerencia condicionada: '+esc(best.label):'Ninguna opción segura con los datos actuales.'}</strong></p>`+selected.map(x=>`<div class="card"><strong>${esc(x.label)}</strong>${row('Cargo / respaldo necesario',M(x.charge))}${row('Beneficio potencial',M(x.benefit))}${row('Costo final potencial',M(x.final))}${x.remaining!=null?row('Tope de beneficio restante',M(x.remaining)):''}${x.purchaseRemaining!=null?row('Tope de compras restante',M(x.purchaseRemaining)):''}${x.credit!=null?row('Crédito calculado',M(x.credit))+row('Pago estimado',x.cycle):''}${x.after?row('Liquidez no comprometida posterior',M(x.after.safe))+row('Saldo bancario posterior',M(x.after.balance)):''}${x.w.map(w=>`<p class="bad">${esc(w)}</p>`).join('')}</div>`).join('')+'<p>No se registró ningún gasto. Las promociones no son garantía de beneficio.</p>';return false},'Comparar')}
 function cardAction(a,id){if(a==='newcard'){open('Nueva tarjeta',fld('name','Nombre personalizado','text','','required')+fld('bank','Banco','text','','required')+fld('brand','Marca','text','')+fld('product','Tipo o producto','text','')+cardAppearance()+fld('cardAccount','Alias local de cuenta de tarjeta (no número bancario)','text','')+fld('limit','Límite','number','','required min="0" step="1"')+fld('closing','Cierre habitual','number','','required min="1" max="31"')+fld('due','Vencimiento habitual','number','','required min="1" max="31"'),async f=>{let x=structuredClone(s);x.cards.push({...await cardStyle(f),id:E.uid(),name:cardText(f.name),bank:cardText(f.bank),brand:cardText(f.brand),productCategory:cardText(f.product)||null,cardAccountId:cardText(f.cardAccount)||null,creditLimit:Number(f.limit),closingDay:Number(f.closing),dueDay:Number(f.due),currentDebt:null,reportedAvailable:null,commercialStatus:'unconfirmed',graceConditionsVerified:false,status:'unconfirmed',statements:[],lastUpdated:d});await commit(E.validate(x));return true});return}let c=s.cards.find(x=>x.id===id),optional=(n,l,v)=>fld(n,l,'number',v??'','min="0" step="1"');if(a==='cardedit'){open('Actualizar tarjeta',fld('name','Nombre','text',c.name)+fld('bank','Banco','text',c.bank||'','required')+fld('product','Tipo o producto','text',c.productCategory||'')+fld('brand','Marca','text',c.brand||'')+cardAppearance(c)+fld('cardAccount','Alias local de cuenta de tarjeta (mismo alias para titular y adicionales, no número bancario)','text',c.cardAccountId||'')+optional('limit','Límite',c.creditLimit)+optional('available','Disponible informado (vacío: desconocido)',c.reportedAvailable)+optional('opening','Saldo anterior al uso de la app (solo si no hay movimientos nuevos)',c.currentDebt)+fld('closing','Día cierre','number',c.closingDay??'','min="1" max="31"')+fld('due','Día vencimiento','number',c.dueDay??'','min="1" max="31"')+select('status','Estado comercial',[['active','Activa'],['blocked','Bloqueada'],['closed','Dada de baja'],['unconfirmed','Por verificar']])+optional('minimum','Mínimo de referencia',c.minimumPayment)+fld('next','Próximo vencimiento de saldo pendiente','date',c.nextDueDate||'')+`<label><input type="checkbox" name="verified" ${c.graceConditionsVerified?'checked':''}> Confirmé residuos y condiciones para evitar intereses</label>`,async f=>{let x=structuredClone(s),z=x.cards.find(k=>k.id===id),newOpening=f.opening===''?null:Number(f.opening);if(newOpening!==z.currentDebt&&x.transactions.some(t=>!t.voided&&!t.historical&&(t.cardId===id||t.obligationId===id||t.parentObligationId===id)))throw Error('Hay movimientos posteriores: no sobrescribas el saldo de apertura. Conciliá los cargos o pagos faltantes.');if((z.cardAccountId||null)!==(f.cardAccount||null)&&x.transactions.some(t=>!t.historical&&!t.voided&&t.cardId===id&&t.promotionScopeKey))throw Error('Ya existen compras con topes vinculados. No cambies el alias sin conciliar el historial de acumulación.');Object.assign(z,{...await cardStyle(f,c),name:cardText(f.name),bank:cardText(f.bank),brand:cardText(f.brand),productCategory:cardText(f.product)||null,cardAccountId:cardText(f.cardAccount)||null,creditLimit:Number(f.limit),reportedAvailable:f.available===''?null:Number(f.available),currentDebt:newOpening,closingDay:f.closing?Number(f.closing):null,dueDay:f.due?Number(f.due):null,commercialStatus:f.status,minimumPayment:f.minimum?Number(f.minimum):null,nextDueDate:f.next||null,graceConditionsVerified:!!f.verified,lastUpdated:d});if(f.verified&&newOpening===0)z.status='verified_zero';let ob=x.obligations.find(o=>o.id===id);if(newOpening!==null&&newOpening>0&&!ob)x.obligations.push({id,name:z.name+' · saldo anterior',amount:newOpening,dueDate:z.nextDueDate,kind:'extraordinary',essential:false,status:'pending',sourceId:id});if(ob&&newOpening!==null){ob.amount=newOpening;ob.dueDate=z.nextDueDate||ob.dueDate}await commit(E.validate(x));return true});$('f-status').value=c.commercialStatus||'unconfirmed';return}
 if(a==='cardstatement'){open('Confirmar extracto',fld('cycle','Mes de cierre','month',d.slice(0,7),'required')+fld('due','Vencimiento real','date',c.nextDueDate||'','required')+optional('statement','Saldo del extracto',c.lastStatementBalance)+optional('required','Importe exigido para evitar financiación',c.requiredPayment)+optional('minimum','Pago mínimo vigente',null)+select('historicalMinimum','¿Ese mínimo ya se pagó antes del corte?',[['no','No'],['yes','Sí, está reflejado en apertura']]),async f=>{let x=structuredClone(s),z=x.cards.find(k=>k.id===id);let st={cycle:f.cycle,dueDate:f.due,statementBalance:f.statement===''?null:Number(f.statement),requiredPayment:f.required===''?null:Number(f.required),minimumPayment:f.minimum===''?null:Number(f.minimum),minimumCoveredAtOpening:f.historicalMinimum==='yes',confirmedAt:d,existingPaymentIds:x.transactions.filter(t=>t.cardId===id&&t.cardAction==='payment'&&!t.voided&&!t.historical).map(t=>t.id)};let l=E.cardLedger(x,z),known=l.buckets.filter(b=>b.cycle===st.cycle||b.opening).reduce((n,b)=>n+b.amount,0);if(st.requiredPayment!==null&&st.requiredPayment!==known&&!confirm('El importe exigido difiere del saldo registrado ('+M(known)+'). No se creará deuda duplicada. Conciliá la diferencia antes de asumir que el pago cubre el extracto. ¿Guardar referencia?'))return false;z.statements=(z.statements||[]).filter(t=>t.cycle!==st.cycle).concat(st);z.lastStatementBalance=st.statementBalance;z.requiredPayment=st.requiredPayment;if(st.minimumPayment!=null)z.minimumPayment=st.minimumPayment;z.lastUpdated=d;await commit(x);return true});return}
 if(a==='cardrefund'){let choices=s.transactions.filter(t=>t.cardId===id&&t.cardAction==='purchase'&&!t.voided&&!t.historical);if(!choices.length){alert('No hay compras nuevas registradas para vincular el reintegro.');return}open('Registrar reintegro acreditado',select('purchase','Compra',choices.map(t=>[t.id,t.description+' · '+M(t.amount)]))+optional('amount','Importe acreditado','')+select('dest','Destino',[['bank','Cuenta bancaria'],['card','Tarjeta']])+select('account','Cuenta',accounts())+fld('date','Fecha real','date',d,'required'),async f=>{if(f.date>d)throw Error('Fecha futura');let x=structuredClone(s);E.addMovement(x,{type:'income',cardAction:'refund',cardId:id,purchaseId:f.purchase,refundDestination:f.dest,accountId:f.account,amount:Number(f.amount),date:f.date,description:'Reintegro acreditado · '+c.name});await commit(x);return true});return}

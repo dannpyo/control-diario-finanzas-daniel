@@ -78,7 +78,7 @@ def run(browser, url, site, screenshots):
     for filename in asset_list():
         shutil.copy(ROOT / filename, site / filename)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':24'))&&!keys.some(k=>k.endsWith(':8')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':25'))&&!keys.some(k=>k.endsWith(':8')))")
     context.set_offline(True)
     page.reload()
     balance(page, 3510000)
@@ -176,7 +176,7 @@ def run(browser, url, site, screenshots):
     submit(page)
     click(page, "tab", "Inicio")
     balance(page, 3510000)
-    page.get_by_text("Cómo se calcula el disponible seguro",exact=True).click()
+    page.get_by_text("Cómo se calcula la liquidez no comprometida",exact=True).click()
     click(page,"salary")
     page.locator("#f-income").select_option(index=1)
     expect(page.locator("#f-account")).to_have_value("itau")
