@@ -547,7 +547,8 @@ export function projectionReviews(s,d,through,{scenario='base'}={}){
     }
     const duplicates=possibleDuplicateMovements(s);
     if(duplicates.length)results.push({id:'transaction-duplicates',kind:'movement',name:'Movimientos por conciliar',
-        reason:'Hay coincidencias en el libro. Revisá los pares en Movimientos.'});
+        reason:duplicates.some(p=>p.incomeId)?'Hay posibles cobros duplicados. Abrí Revisar en Ingresos previstos.':
+            'Hay coincidencias en el libro. Revisá los pares en Movimientos.'});
     for(const card of s.cards){
         const ledger=C.cardLedger(s,card);
         if(card.currentDebt==null||ledger.buckets.some(b=>b.opening&&b.amount&&!b.due))
@@ -796,40 +797,53 @@ function duplicatePairKey(a,b){
     return JSON.stringify([a,b].sort());
 }
 export function possibleDuplicateMovements(book){
-    const through=book.transactions.reduce((last,t)=>t.date>last?t.date:last,book.metadata.cutoffDate);
-    const aliases=new Map(incomes(book,book.metadata.cutoffDate,through,{includePending:true,includeSettled:true})
-        .flatMap(i=>[i.id,...(i.aliases||[])].map(alias=>[alias,i.id])));
+    const through=book.transactions.reduce((last,t)=>{
+        const month=typeof t.incomeId==='string'?/:(\d{4}-(?:0[1-9]|1[0-2]))(?:[:]|$)/.exec(t.incomeId)?.[1]:null;
+        const periodEnd=month?monthDate(month,31):last;
+        return [last,t.date,periodEnd].filter(validDate).sort().at(-1);
+    },book.metadata.cutoffDate);
+    const horizon=book.incomes.scheduled.reduce((last,i)=>i.date>last?i.date:last,through);
+    const owners=new Map(incomes(book,book.metadata.cutoffDate,horizon,{includePending:true,includeSettled:true})
+        .flatMap(i=>i.receiptIds.map(id=>[id,i])));
     const reviewed=book.settings.reviewedDuplicateMovements;
-    const decisions=new Set(Array.isArray(reviewed)?reviewed:[]), groups=new Map(), recurringGroups=new Map(), pairs=[];
+    const decisions=new Set(Array.isArray(reviewed)?reviewed:[]);
+    const sameDayGroups=new Map(), plannedReceiptGroups=new Map(), pairs=[];
     for(const t of book.transactions){
         if(t.historical||t.voided||t.adjustment||t.reconciliationOnly||t.cardAction==='ledger_adjustment')continue;
         const key=JSON.stringify([t.date,t.type,t.amount,t.accountId,t.toAccountId,t.cardId,t.debitCardId,t.cardAction,
             t.affectsBalance===false,t.promoAction,t.purchaseId,t.refundDestination]);
-        const income=t.incomeId&&(aliases.get(t.incomeId)||t.incomeId);
+        const owner=owners.get(t.id);
         const regular=t.type==='income'&&t.affectsBalance!==false&&!t.cardAction&&!t.promoAction;
-        const recurringKey=regular&&typeof income==='string'&&income.startsWith('income:')?JSON.stringify([income,t.amount,t.accountId]):null;
-        const candidates=groups.get(key)||[];
-        const recurring=recurringKey?recurringGroups.get(recurringKey)||[]:[];
-        for(const other of new Set([...candidates,...recurring])){
+        const plannedKey=regular&&owner?JSON.stringify([owner.id,t.amount]):null;
+        const sameDay=sameDayGroups.get(key)||[];
+        const linked=plannedKey?plannedReceiptGroups.get(plannedKey)||[]:[];
+        for(const other of new Set([...sameDay,...linked])){
             const pair=duplicatePairKey(t.id,other.id);
             if(decisions.has(pair))continue;
             if(['salaryBatchId','settlementBatchId','goalPurchaseId'].some(field=>t[field]&&t[field]===other[field]))continue;
-            const otherIncome=other.incomeId&&(aliases.get(other.incomeId)||other.incomeId);
-            const sameRecurring=recurringKey&&income===otherIncome;
-            if(!sameRecurring&&t.reference&&other.reference&&t.reference!==other.reference)continue;
+            const otherOwner=owners.get(other.id);
+            const samePlan=plannedKey&&owner===otherOwner;
+            const sameReference=Boolean(t.reference&&t.reference===other.reference);
+            if(samePlan){
+                // Two equal credits alone can be installments. Each must cover the expected amount,
+                // or share a receipt reference, before suggesting duplicate reconciliation.
+                if(sameReference||owner.amount>0&&t.amount>=owner.amount)pairs.push({id:pair,first:other,second:t,incomeId:owner.id,incomeDate:owner.date});
+                continue;
+            }
+            const income=owner?.id||t.incomeId, otherIncome=otherOwner?.id||other.incomeId;
+            if(t.reference&&other.reference&&!sameReference)continue;
             if(income&&otherIncome&&income!==otherIncome||t.obligationId&&other.obligationId&&t.obligationId!==other.obligationId)continue;
             const label=incomeWords(t.description||t.name);
-            const unlinkedReceipt=regular&&t.date===other.date&&Boolean(income)!==Boolean(otherIncome)
-                &&(income||otherIncome)?.startsWith?.('income:');
-            const evidence=(t.reference&&t.reference===other.reference)||(income&&income===otherIncome)||unlinkedReceipt
+            const unlinkedReceipt=regular&&Boolean(t.incomeId)!==Boolean(other.incomeId)&&Boolean(owner||otherOwner);
+            const evidence=sameReference||(income&&income===otherIncome)||unlinkedReceipt
                 ||(t.obligationId&&t.obligationId===other.obligationId)||(label&&label===incomeWords(other.description||other.name));
-            if(evidence)pairs.push({id:pair,first:other,second:t});
+            if(evidence)pairs.push({id:pair,first:other,second:t,incomeId:(owner||otherOwner)?.id,incomeDate:(owner||otherOwner)?.date});
         }
-        candidates.push(t);
-        groups.set(key,candidates);
-        if(recurringKey){
-            recurring.push(t);
-            recurringGroups.set(recurringKey,recurring);
+        sameDay.push(t);
+        sameDayGroups.set(key,sameDay);
+        if(plannedKey){
+            linked.push(t);
+            plannedReceiptGroups.set(plannedKey,linked);
         }
     }
     return pairs;

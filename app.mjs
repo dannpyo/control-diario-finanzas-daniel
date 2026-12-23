@@ -263,14 +263,29 @@ function incomeDestination(income) {
 const awaitingReceipt='Cobro marcado como recibido sin movimiento vinculado';
 const incomeStatus={estimated:'Estimado',invoiced:'Facturado',partial:'Parcialmente cobrado',received:'Cobrado',cancelled:'Cancelado',review:'Requiere conciliación'};
 let incomeFilter='all';
-function incomeRows(){
-    return E.incomes(s,d,E.addDays(d,90),{includePending:true,includeSettled:true})
-        .filter(i=>!i.date||i.date>=d.slice(0,7)+'-01'||i.remaining||i.review);
+function incomeRows(duplicates=E.possibleDuplicateMovements(s)){
+    const through=duplicates.reduce((last,pair)=>[last,pair.incomeDate,pair.first.date,pair.second.date].filter(Boolean).sort().at(-1),E.addDays(d,90));
+    const byIncome=new Map();
+    for(const pair of duplicates.filter(p=>p.incomeId)){
+        const list=byIncome.get(pair.incomeId)||[];
+        list.push(pair);
+        byIncome.set(pair.incomeId,list);
+    }
+    return E.incomes(s,d,through,{includePending:true,includeSettled:true})
+        .map(i=>({...i,duplicatePairs:byIncome.get(i.id)||[]}))
+        .filter(i=>!i.date||i.date>=d.slice(0,7)+'-01'||i.remaining||i.review||i.duplicatePairs.length);
 }
+
+function duplicateReceiptRow(t){
+    const account=s.accounts.find(a=>a.id===t.accountId);
+    return row(t.description||t.name||'Movimiento',M(t.amount),[D(t.date),account?F.accountLabel(account):'Sin cuenta asignada',
+        t.reference,t.id].filter(Boolean).join(' · '));
+}
+
 function expectedIncomeView() {
-    const rows=incomeRows(), list=rows.filter(i=>incomeFilter==='all'||incomeFilter==='pending'&&i.remaining>0&&i.state!=='review'||i.state===incomeFilter);
+    const rows=incomeRows(), list=rows.filter(i=>incomeFilter==='all'||incomeFilter==='pending'&&i.remaining>0&&i.state!=='review'
+        ||i.state===incomeFilter||incomeFilter==='review'&&i.duplicatePairs.length);
     const amounts=E.salaryBreakdown(s,rows,E.addDays(d,90));
-    const duplicates=E.possibleDuplicateMovements(s);
     const sources=s.incomes.fixed.map(i=>{
         const concepts=(i.payouts||[]).map((p,index)=>E.recurringPayoutConcept(i,p,index)).filter(Boolean);
         return row(i.name||i.id,'',concepts.map(key=>E.recurringIncomeConcepts[key]).join(' · ')||'Fuente heredada sin concepto asignado')
@@ -281,14 +296,16 @@ function expectedIncomeView() {
         +btn('Configurar guardias','plan-guards')+btn('Nueva fuente','plan-source')
         +'<div class="chips">'+filters.map(([id,label])=>btn(label,'income-filter',id,incomeFilter===id?'selected':'')).join('')+'</div>'
         +(rows.some(i=>i.review)?'<p class="bad">Hay previsiones por conciliar. La proyección mantiene esas partidas pendientes de revisión.</p>':'')
-        +(list.length?list.map(i=>row(i.name,M(i.remaining),[D(i.date)||'Sin fecha prevista',incomeStatus[i.state],incomeDestination(i),
+        +(list.length?list.map(i=>row(i.name,M(i.remaining),[D(i.date)||'Sin fecha prevista',
+            i.state==='received'&&i.collected>i.amount&&!i.duplicatePairs.length?'Cobrado por encima de lo previsto':incomeStatus[i.state],incomeDestination(i),
             'Estimado '+M(i.estimatedAmount),i.invoicedAmount!=null?'Facturado '+M(i.invoicedAmount):null,'Cobrado '+M(i.collected),i.review].filter(Boolean).join(' · '))
             +((amounts.get(i.id).forecast||amounts.get(i.id).paid)?row('Retenciones sobre '+i.name,M(amounts.get(i.id).forecast+amounts.get(i.id).paid),
                 'Neto pendiente '+M(amounts.get(i.id).netRemaining)+' · acreditado '+M(amounts.get(i.id).credited)):'')
+            +i.duplicatePairs.map(p=>'<div class="entry"><strong>Posible cobro duplicado</strong>'
+                +duplicateReceiptRow(p.first)+duplicateReceiptRow(p.second)
+                +btn('Revisar cobros duplicados','movement-duplicate',p.id)+'</div>').join('')
             +'<div class="actions">'+btn('Editar este mes','plan-income',i.id)
             +(i.review?btn('Conciliar previsión','income-review',i.id):'')
-            +duplicates.filter(p=>i.receiptIds.includes(p.first.id)||i.receiptIds.includes(p.second.id))
-                .map(p=>btn('Revisar cobros duplicados','movement-duplicate',p.id)).join('')
             +(i.remaining&&!i.review?btn('Confirmar cobro','receive',i.id)+btn('Cambiar destino','income-target',i.id):'')
             +((!['cancelled','review'].includes(i.state)||i.review===awaitingReceipt)?btn('Vincular ingreso registrado','income-link',i.id):'')
             +'</div>').join(''):'<p>Sin ingresos para este filtro.</p>')
@@ -306,14 +323,15 @@ function movementDuplicateReviews(){
 function openMovementDuplicate(id){
     const pair=E.possibleDuplicateMovements(s).find(p=>p.id===id);
     if(!pair)throw Error('La coincidencia ya no está disponible');
-    const summary=t=>row(t.description||t.name||'Movimiento',M(t.amount),[D(t.date),t.reference,t.id].filter(Boolean).join(' · '));
-    const label=t=>t.id+(t.salaryBatchId||t.goalPurchaseId||t.settlementBatchId?' (y su lote vinculado)':'');
-    open('Conciliar posibles duplicados',summary(pair.first)+summary(pair.second)
-        +select('decision','Resolución',[['','Elegí una opción'],['distinct','Conservar ambos movimientos'],
-            [pair.first.id,'Anular '+label(pair.first)],[pair.second.id,'Anular '+label(pair.second)]]),async f=>{
-            if(!f.decision)throw Error('Elegí una resolución');
-            const next=E.reconcileDuplicateMovement(s,id,f.decision);
-            if(f.decision!=='distinct'&&!confirm('¿Confirmás la anulación? Saldo consolidado resultante '+M(E.balance(next))))return false;
+    const label=(keep,other)=>'Conservar '+keep.id+' · '+D(keep.date)+' · anular '+other.id
+        +(other.salaryBatchId||other.goalPurchaseId||other.settlementBatchId?' y su lote vinculado':'');
+    open('Conciliar posibles duplicados',duplicateReceiptRow(pair.first)+duplicateReceiptRow(pair.second)
+        +select('decision','Movimiento válido',[['','Elegí una opción'],['distinct','Ambos son válidos'],
+            ['first',label(pair.first,pair.second)],['second',label(pair.second,pair.first)]]),async f=>{
+            const decision={first:pair.second.id,second:pair.first.id,distinct:'distinct'}[f.decision];
+            if(!decision)throw Error('Elegí una resolución');
+            const next=E.reconcileDuplicateMovement(s,id,decision);
+            if(decision!=='distinct'&&!confirm('¿Confirmás la anulación? Saldo consolidado resultante '+M(E.balance(next))))return false;
             await commit(next);return true;
         });
 }

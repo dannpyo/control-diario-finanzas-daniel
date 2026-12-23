@@ -20,7 +20,9 @@ def run(page, url, site):
     page.clock.set_fixed_time(datetime(2026, 12, 9, 18, tzinfo=timezone.utc))
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("dialog", lambda dialog: dialog.accept())
+    confirm_annulment = True
+    page.on("dialog", lambda dialog: dialog.dismiss() if not confirm_annulment and "Confirmás la anulación" in dialog.message
+            else dialog.accept())
     page.goto(url)
     wait_for(page, "navigator.serviceWorker.controller !== null")
     book = json.loads((ROOT / "demo.json").read_text())
@@ -43,7 +45,7 @@ def run(page, url, site):
     for name in asset_list():
         shutil.copy(ROOT / name, site / name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':21'))&&!keys.some(k=>k.endsWith(':20')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':22'))&&!keys.some(k=>k.endsWith(':21')))")
     page.context.set_offline(True)
     page.reload()
     balance(page, 1225000)
@@ -68,11 +70,26 @@ def run(page, url, site):
     linked = finance_export(page)
     assert linked["transactions"][2]["incomeId"] == "income:ips-saldo:2026-12"
 
+    page.clock.set_fixed_time(datetime(2027, 1, 1, 18, tzinfo=timezone.utc))
+    page.reload()
     click(page, "tab", "Más")
     click(page, "expected")
+    click(page, "income-filter", "review")
+    expect(page.locator("main")).to_contain_text("Posible cobro duplicado")
+    expect(page.locator("main")).to_contain_text("05/12/2026")
+    expect(page.locator("main")).to_contain_text("06/12/2026")
+    expect(page.locator("main")).to_contain_text("100.000")
+    expect(page.locator("main")).to_contain_text("Cuenta de ejemplo")
     page.get_by_role("button", name="Revisar cobros duplicados").click()
-    page.locator("#f-decision").select_option("dup")
+    expect(page.locator("#modal")).to_contain_text("Cuenta de ejemplo")
+    page.locator("#f-decision").select_option("first")
+    confirm_annulment = False
+    page.locator("#submit").click()
+    expect(page.locator("#modal")).to_be_visible()
+    expect(page.get_by_role("button", name="Revisar cobros duplicados")).to_have_count(1)
+    confirm_annulment = True
     submit(page)
+    expect(page.get_by_role("button", name="Revisar cobros duplicados")).to_have_count(0)
     click(page, "tab", "Inicio")
     balance(page, 1125000)
     corrected = finance_export(page)
@@ -95,7 +112,7 @@ def run(page, url, site):
 
 
 if __name__ == "__main__":
-    baseline = "fc53bde"
+    baseline = "9dabd46"
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as driver:
         root = Path(directory)
         site = root / "control-diario-finanzas-daniel"
