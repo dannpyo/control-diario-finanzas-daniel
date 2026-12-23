@@ -28,15 +28,15 @@ export function accountPosition(book, account, date) {
 }
 
 export function assignIncomeDestination(book, id, accountId, date) {
-    const pending = E.incomes(book,date,E.addDays(date,62),{includePending:true}).some(i=>i.id===id);
+    const pending = E.incomes(book,date,E.addDays(date,62),{includePending:true}).find(i=>i.id===id||i.aliases?.includes(id));
     if (!pending) throw Error('El ingreso previsto ya no está pendiente');
     if (accountId && !book.accounts.some(a=>a.id===accountId && !a.archived)) throw Error('Elegí una cuenta activa');
     const next = structuredClone(book);
-    const scheduled = next.incomes.scheduled.find(i=>i.id===id);
+    const scheduled = !pending.conceptId&&next.incomes.scheduled.find(i=>i.id===pending.id);
     if (scheduled) {
         scheduled.accountId=accountId||null;
-        if (next.incomes.accountTargets && Object.hasOwn(next.incomes.accountTargets,id)) delete next.incomes.accountTargets[id];
-    } else next.incomes.accountTargets={...next.incomes.accountTargets,[id]:accountId||null};
+        if (next.incomes.accountTargets) delete next.incomes.accountTargets[pending.id];
+    } else next.incomes.accountTargets={...next.incomes.accountTargets,[pending.id]:accountId||null};
     return next;
 }
 

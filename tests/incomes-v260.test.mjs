@@ -9,7 +9,7 @@ function book(){
     s.metadata.cutoffDate='2026-01-01';
     s.accounts=[{id:'a',name:'Cuenta ficticia',openingBalance:300000}];
     s.incomes.fixed=[{id:'salary',name:'Sueldo ficticio',institution:'Institución ficticia',accountId:'a',
-        payouts:[{id:'advance',day:5,amount:100000},{id:'main',day:22,amount:200000}]}];
+        payouts:[{id:'advance',conceptId:'ips-anticipo',day:5,amount:100000},{id:'main',conceptId:'ips-saldo',day:22,amount:200000}]}];
     return s;
 }
 const options={includePending:true,includeSettled:true};
@@ -22,7 +22,7 @@ test('anticipo y saldo conservan identidad por desembolso, con cobro parcial y a
     for(const [incomeId,amount] of [['salary:2026-01:0',100000],['legacy-main',40000]])
         E.addMovement(s,{incomeId,date:'2026-01-05',accountId:'a',amount,type:'income'});
     const rows=E.incomes(s,date,end,options);
-    assert.deepEqual(rows.map(i=>[i.id,i.remaining,i.state]),[['legacy-advance',0,'received'],['legacy-main',150000,'partial']]);
+    assert.deepEqual(rows.map(i=>[i.id,i.remaining,i.state]),[['income:ips-anticipo:2026-01',0,'received'],['income:ips-saldo:2026-01',150000,'partial']]);
     assert.equal(rows[0].receiptIds.length,1);
     assert.deepEqual(migrate(migrate(s)),migrate(s));
     assert.equal(E.balance(migrate(s)),440000);

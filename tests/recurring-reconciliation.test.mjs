@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import * as E from '../engine.mjs';
+import {migrate} from '../planning.mjs';
+
+const from='2026-01-01', through='2026-02-28';
+const options={includeSettled:true,includePending:true};
+const copy=()=>JSON.parse(readFileSync(new URL('../demo.json',import.meta.url),'utf8'));
+function example(){
+    const s=copy();
+    s.incomes.fixed=[
+        {id:'ips',name:'IPS',accountId:'demo',payouts:[{day:5,amount:100000},{day:25,amount:200000}]},
+        {id:'anticipo-ips',name:'Anticipo IPS',payouts:[{day:6,amount:100000}]},
+        ...[1,2,3].map(i=>({id:'v'+i,name:'MSPBS vínculo '+i,payouts:[{day:20,amount:50000}]})),
+        {id:'other',name:'Fuente antigua sin identificar',payouts:[{day:3,amount:70000}]}
+    ];
+    s.incomes.scheduled=[
+        {id:'advance-old',sourceId:'ips',name:'IPS/Anticipo IPS',date:'2026-01-05',amount:100000,status:'received'},
+        {id:'balance-old',name:'IPS/Saldo IPS',date:'2026-01-24',amount:200000,invoicedAmount:210000,accountId:'demo'},
+        {id:'guard-old',name:'Guardias/Guardias privadas',date:'2026-01-26',amount:80000,independent:true},
+        {id:'bonus',name:'Aguinaldo IPS',date:'2026-01-31',amount:90000}
+    ];
+    s.incomes.variableRecurring={targetEstimate:50000,monthlyInvoices:{'2026-01':100000}};
+    s.transactions=[
+        {id:'bank-advance',type:'income',date:'2026-01-05',accountId:'demo',amount:100000,incomeId:'ips:2026-01:0'},
+        {id:'bank-partial',type:'income',date:'2026-01-24',accountId:'demo',amount:60000,incomeId:'balance-old'},
+        {id:'bank-guards',type:'income',date:'2026-01-26',accountId:'demo',amount:100000,incomeId:'guards:2026-01'}
+    ];
+    return s;
+}
+
+test('una copia del respaldo de demostración genera seis conceptos y conserva el libro original',()=>{
+    const original=example(), snapshot=structuredClone(original);
+    const migrated=migrate(original),reimported=migrate(JSON.parse(JSON.stringify(migrated)));
+    assert.deepEqual(original,snapshot);
+    assert.deepEqual(reimported,migrated);
+    assert.deepEqual(reimported.transactions,original.transactions);
+    assert.equal(E.balance(reimported),E.balance(original));
+    assert.deepEqual(reimported.promotions,original.promotions);
+    const rows=E.incomes(reimported,from,through,options);
+    assert.equal(rows.length,13);
+    for(const month of ['2026-01','2026-02']){
+        assert.deepEqual(rows.filter(i=>i.occurrenceMonth===month).map(i=>i.id).sort(),
+            Object.keys(E.recurringIncomeConcepts).map(concept=>E.recurringIncomeId(concept,month)).sort());
+    }
+    const advance=rows.find(i=>i.id==='income:ips-anticipo:2026-01');
+    assert.deepEqual([advance.date,advance.collected,advance.remaining,advance.state],['2026-01-05',100000,0,'received']);
+    assert.ok(advance.aliases.includes('advance-old'));
+    const balance=rows.find(i=>i.id==='income:ips-saldo:2026-01');
+    assert.deepEqual([balance.date,balance.accountId,balance.collected,balance.remaining,balance.state],
+        ['2026-01-24','demo',60000,150000,'partial']);
+    const guards=rows.find(i=>i.id==='income:guardias-privadas:2026-01');
+    assert.deepEqual([guards.date,guards.amount,guards.remaining],['2026-01-26',100000,0]);
+    assert.equal(rows.find(i=>i.id==='bonus').amount,90000);
+    assert.equal(E.incomes(reimported,'2026-02-01',through).length,6);
+});
+
+test('el IPS sin concepto o desembolso queda por conciliar',()=>{
+    const s=example();
+    s.incomes.scheduled.push({id:'unnamed',name:'IPS',date:'2026-02-12',amount:100000});
+    const rows=E.incomes(s,'2026-02-01',through,options);
+    assert.equal(rows.find(i=>i.id==='unnamed').state,'review');
+    assert.equal(E.incomes(s,'2026-02-01',through).filter(i=>i.conceptId?.startsWith('ips')).length,0);
+    s.incomes.occurrenceAliases={unnamed:'ips:2026-02:1'};
+    assert.equal(E.incomes(s,'2026-02-01',through).find(i=>i.id==='income:ips-saldo:2026-02').date,'2026-02-12');
+});
+
+test('un cobro de un periodo anterior conserva la fecha efectiva en el siguiente mes',()=>{
+    const s=example();
+    s.incomes.scheduled.push({id:'late-feb',name:'MSPBS vínculo 1',occurrenceMonth:'2026-01',date:'2026-02-02',amount:50000});
+    assert.ok(E.incomes(s,'2026-02-01',through).some(i=>i.id==='income:mspbs-vinculo-1:2026-01'&&i.date==='2026-02-02'));
+});
+
+test('la coincidencia de movimientos es reversible y no cambia el saldo antes de confirmar',()=>{
+    const s=example();
+    const old=s.transactions[0];
+    s.transactions.push({...old,id:'maybe-duplicate',incomeId:'advance-old'},
+        {...old,id:'historical',historical:true});
+    const before=E.balance(s);
+    const [pair]=E.possibleDuplicateMovements(s);
+    assert.equal(E.possibleDuplicateMovements(s).length,1);
+    assert.equal(E.balance(s),before);
+    const confirmed=E.reconcileDuplicateMovement(s,pair.id,'distinct');
+    assert.deepEqual(confirmed.transactions,s.transactions);
+    assert.equal(E.possibleDuplicateMovements(migrate(confirmed)).length,0);
+    const corrected=E.reconcileDuplicateMovement(s,pair.id,'maybe-duplicate');
+    assert.equal(E.balance(corrected),before-old.amount);
+    assert.equal(corrected.transactions.length,s.transactions.length);
+    assert.equal(corrected.transactions.find(t=>t.id==='maybe-duplicate').voided,true);
+    assert.deepEqual(corrected.transactions.find(t=>t.id==='historical'),s.transactions.find(t=>t.id==='historical'));
+    assert.equal(E.possibleDuplicateMovements(corrected).length,0);
+});
+
+test('liquidez excluye ingresos acreditados, cuotas pagadas y reservas repetidas de tarjeta',()=>{
+    const s=example();
+    s.budgets=[];
+    s.obligations=[{id:'billed',name:'Cuota ficticia',dueDate:'2026-01-13',amount:5000,essential:true}];
+    E.addMovement(s,{type:'expense',date:'2026-01-13',amount:5000,accountId:'demo',obligationId:'billed'});
+    const card=s.cards[0];
+    E.addMovement(s,{type:'expense',date:'2026-01-18',amount:40000,accountId:'demo',cardId:card.id,cardAction:'purchase'});
+    const purchase=s.transactions.at(-1);
+    s.reserves.push({id:'old-card-reserve',targetId:'card-cycle:'+card.id+':'+purchase.cardCycle,amount:40000});
+    const remaining=E.forecast(s,'2026-01-27',40);
+    assert.equal(remaining.flatMap(d=>d.events).filter(e=>e.kind==='reserve'&&e.name.includes('respaldo de consumos')).reduce((n,e)=>n+e.amount,0),40000);
+    assert.equal(remaining.reduce((n,e)=>n+e.bankOut,0),40000);
+    assert.equal(remaining.flatMap(d=>d.events.filter(e=>e.name==='Cuota ficticia'||e.name==='Anticipo IPS'&&d.date.startsWith('2026-01'))).length,0);
+    const v=E.overview(s,'2026-01-27');
+    assert.equal(v.raw,E.balance(s)-40000);
+});
+
+test('un mínimo informado y la liquidación de la misma deuda se protegen una vez',()=>{
+    const s=copy();
+    s.budgets=[];
+    const c=s.cards[0];
+    c.currentDebt=60000;
+    c.nextDueDate='2026-01-26';
+    c.statements=[{cycle:'2026-01',dueDate:'2026-01-26',minimumPayment:10000}];
+    s.obligations=[
+        {id:c.id,name:'Liquidación ficticia',essential:true,amount:60000,dueDate:c.nextDueDate},
+        {id:'minimum',minimumOf:c.id,parentObligationId:c.id,name:'Mínimo ficticio',essential:true,amount:10000,dueDate:c.nextDueDate}
+    ];
+    E.reserve(s,c.id,60000,'Reserva de liquidación');
+    const {raw,virtual,commitments}=E.overview(s,'2026-01-02');
+    assert.equal(raw,E.balance(s)-60000);
+    assert.equal(virtual,0);
+    assert.equal(commitments,60000);
+    assert.equal(E.forecast(s,'2026-01-02',30).reduce((n,d)=>n+d.bankOut,0),60000);
+});
+
+test('la factura sustituye la estimación duplicada y conserva el abono parcial',()=>{
+    const s=example();
+    s.incomes.scheduled.push({id:'balance-estimate',name:'Saldo IPS',date:'2026-01-24',amount:175000});
+    const row=E.incomes(s,from,through,options).find(i=>i.id==='income:ips-saldo:2026-01');
+    assert.deepEqual([row.amount,row.remaining,row.state],[210000,150000,'partial']);
+    assert.ok(row.aliases.includes('balance-estimate'));
+});

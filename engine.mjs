@@ -170,64 +170,162 @@ export function lastBusinessDay(month,holidays=[]) {
 }
 
 const incomeName=value=>String(value??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase();
+export const recurringIncomeConcepts=Object.freeze({
+    'ips-anticipo':'Anticipo IPS','ips-saldo':'Saldo IPS',
+    'mspbs-vinculo-1':'MSPBS vínculo 1','mspbs-vinculo-2':'MSPBS vínculo 2','mspbs-vinculo-3':'MSPBS vínculo 3',
+    'guardias-privadas':'Guardias privadas'
+});
+const incomeWords=value=>incomeName(value).replace(/[^a-z0-9]+/g,' ').trim();
+const specialIncome=row=>row.independentConfirmed||row.extraordinary||['extraordinary','bonus'].includes(row.kind)
+    ||/\baguinaldo[s]?\b/.test(incomeWords(row.name||row.id));
+export const recurringIncomeId=(concept,month)=>'income:'+concept+':'+month;
+const monthlyIncomeAliases=(concept,month)=>[
+    concept, ...({'ips-anticipo':['anticipo-ips'],'ips-saldo':['saldo-ips'],'guardias-privadas':['guards','guardias']}[concept]||[])
+].map(id=>id+':'+month);
+export function recurringIncomeConcept(row){
+    if(specialIncome(row))return null;
+    for(const value of [row.conceptId,row.name,row.id]){
+        const label=incomeWords(value);
+        if(/^(anticipo ips|ips anticipo(?: ips)?)$/.test(label))return 'ips-anticipo';
+        if(/^(saldo ips|ips saldo(?: ips)?)$/.test(label))return 'ips-saldo';
+        const link=/^mspbs (?:vinculo )?([123])$/.exec(label);
+        if(link)return 'mspbs-vinculo-'+link[1];
+        if(/^guardias(?: guardias)?(?: privadas)?$/.test(label))return 'guardias-privadas';
+    }
+    return null;
+}
+export function recurringPayoutConcept(source,payout,index){
+    if(specialIncome(source))return null;
+    const direct=recurringIncomeConcept(payout)||recurringIncomeConcept(source);
+    if(direct)return direct;
+    const group=[source.name,source.id].map(incomeWords);
+    if(group.includes('ips')){
+        const label=incomeWords(payout.name||payout.id);
+        if(['anticipo','saldo'].includes(label))return 'ips-'+label;
+        // Old IPS configurations stored the advance and balance as two successive payouts.
+        if(source.payouts.length===2)return ['ips-anticipo','ips-saldo'][index];
+    }
+    if(group.includes('mspbs')){
+        const link=/^(?:vinculo )?([123])$/.exec(incomeWords(payout.name||payout.id));
+        if(link)return 'mspbs-vinculo-'+link[1];
+    }
+    return null;
+}
+
+export function migrateIncomeIdentity(s){
+    // Persist recovered identities, retaining the original IDs and the bank ledger.
+    for(const source of s.incomes.fixed)for(const [index,payout] of (source.payouts||[]).entries()){
+        const concept=recurringPayoutConcept(source,payout,index);
+        if(concept)payout.conceptId??=concept;
+    }
+    for(const row of s.incomes.scheduled){
+        const concept=recurringIncomeConcept(row),month=row.occurrenceMonth||row.period||row.date?.slice(0,7);
+        if(concept&&validMonth(month))row.conceptId??=concept;
+    }
+    return s;
+}
+
 export function incomes(s,d,through,{includePending=false,includeSettled=false,scenario='base'}={}) {
     const data=s.incomes, occurrences=[], claimed=new Set(), blocked=new Map();
     const defaults=data.defaultAccountTargets||{}, targets=data.accountTargets||{};
     const reconciled=data.occurrenceAliases||{};
-    const start=includePending?s.metadata.cutoffDate.slice(0,7):d.slice(0,7);
+    const earliest=includePending?s.metadata.cutoffDate.slice(0,7):d.slice(0,7);
+    const relevantSchedules=data.scheduled.filter(i=>!i.date||i.date>=d||includePending);
+    const start=relevantSchedules.reduce((first,i)=>{
+        const month=i.occurrenceMonth||i.period;
+        return validMonth(month)&&month<first&&month>=s.metadata.cutoffDate.slice(0,7)?month:first;
+    },earliest);
+    function append(base){
+        if(base.conceptId)base.aliases=[...new Set([...base.aliases,...monthlyIncomeAliases(base.conceptId,base.occurrenceMonth)])];
+        const previous=occurrences.find(o=>o.id===base.id);
+        if(!previous){occurrences.push(base);return;}
+        const preferred=base.rank>previous.rank?base:previous;
+        const conflict=base.rank===previous.rank&&[base.amount,base.date,base.accountId].some((value,index)=>
+            value!==[previous.amount,previous.date,previous.accountId][index]);
+        const secondary=preferred===base?previous:base;
+        Object.assign(previous,{...preferred,accountId:preferred.accountId??secondary.accountId,
+            institution:preferred.institution??secondary.institution,origins:[...previous.origins,...base.origins],
+            aliases:[...new Set([...previous.aliases,...base.aliases])],configurationReview:previous.configurationReview||conflict});
+    }
     for(let month=start;month<=through.slice(0,7);month=nextMonth(month)){
         for(const fixed of data.fixed){
             if(fixed.status==='cancelled'||fixed.startMonth>month||fixed.endMonth&&fixed.endMonth<month)continue;
             for(const [index,payout] of (fixed.payouts||[]).entries()){
+                if(!Number.isInteger(payout.day)||payout.day<1||payout.day>31||!int(payout.amount))continue;
                 const date=monthDate(month,payout.day), key=payout.id??index;
-                const relevant=(data.salaryChanges||[]).filter(c=>c.date<=date&&c.targetIncomeId===fixed.id
-                    &&(c.payoutId!=null?String(c.payoutId)===String(key):index===0));
-                const latest=status=>relevant.filter(c=>c.status===status).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
-                const confirmed=latest('confirmed'), planned=latest('planned');
-                const includePlanned=scenario==='optimistic'||scenario==='custom'&&s.planning?.incomeScenario?.includePlannedRaises===true;
-                const change=includePlanned&&planned&&(!confirmed||planned.date>=confirmed.date)?planned:confirmed;
                 const legacyId=fixed.id+':'+month+':'+index;
-                occurrences.push({id:payout.id!=null?fixed.id+':'+month+':payout:'+payout.id:legacyId,legacyId,
-                    sourceId:fixed.id,payoutId:key,payoutIndex:index,occurrenceMonth:month,institution:fixed.institution||fixed.salaryIncomeInstitution,
-                    name:fixed.name,amount:payout.amount+(change?.netDelta||0),date,accountId:payout.accountId??defaults[fixed.id]??fixed.accountId,
-                    confidence:'usual'});
+                const previousId=payout.id!=null?fixed.id+':'+month+':payout:'+payout.id:legacyId;
+                const concept=recurringPayoutConcept(fixed,payout,index);
+                const historical=!concept&&(s.transactions.some(t=>[legacyId,previousId].includes(t.incomeId))
+                    ||data.scheduled.some(i=>i.id===previousId||i.id===legacyId));
+                if(!concept&&!historical)continue;
+                append({id:concept?recurringIncomeId(concept,month):previousId,conceptId:concept,
+                    aliases:[legacyId,previousId],origins:[{sourceId:fixed.id,payoutId:key,payoutIndex:index}],
+                    rank:recurringIncomeConcept(fixed)===concept?2:1,sourceId:fixed.id,payoutId:key,payoutIndex:index,
+                    occurrenceMonth:month,institution:fixed.institution||fixed.salaryIncomeInstitution||
+                        (concept?.startsWith('ips-')?'IPS':concept?.startsWith('mspbs-')?'MSPBS':undefined),
+                    name:concept?recurringIncomeConcepts[concept]:fixed.name,legacyName:fixed.name,
+                    amount:payout.amount,date,accountId:payout.accountId??defaults[fixed.id]??fixed.accountId,
+                    confidence:'usual',configurationReview:historical});
             }
         }
         const v=data.variableRecurring;
         const usual=v?.targetEstimate??(typeof v?.target==='number'?v.target:undefined)??v?.floorEstimate;
-        if(v&&(usual!=null||v.monthlyInvoices)){
+        if(v&&(usual!=null||v.monthlyInvoices?.[month]!=null)){
             const invoice=v.monthlyInvoices?.[month];
             const extra=typeof invoice==='number'?{invoicedAmount:invoice}:invoice?{...invoice,invoicedAmount:invoice.invoicedAmount??invoice.invoiced??invoice.amount}:{};
-            occurrences.push({id:'guards:'+month,sourceId:v.id||'guards',payoutId:0,payoutIndex:0,occurrenceMonth:month,
-                name:v.name||'Guardias',amount:{conservative:v.floorEstimate??0,custom:v.customEstimate,optimistic:v.optimisticEstimate}[scenario]??usual??0,
-                date:monthDate(month,31),accountId:defaults[v.id||'guards']??v.accountId,confidence:'estimate',
-                ...extra,date:extra.date||lastBusinessDay(month,s.planning?.holidays||[])});
+            const sourceId=v.id||'guards', conceptId='guardias-privadas';
+            append({...extra,id:recurringIncomeId(conceptId,month),conceptId,rank:3,
+                aliases:['guards:'+month,sourceId+':'+month],origins:[{sourceId,payoutId:0,payoutIndex:0}],
+                sourceId,payoutId:0,payoutIndex:0,occurrenceMonth:month,name:recurringIncomeConcepts[conceptId],legacyName:v.name||'Guardias',
+                amount:{conservative:v.floorEstimate??0,custom:v.customEstimate,optimistic:v.optimisticEstimate}[scenario]??usual??0,
+                accountId:extra.accountId??defaults[sourceId]??v.accountId,confidence:'estimate',
+                date:extra.date||lastBusinessDay(month,s.planning?.holidays||[])});
         }
+    }
+    // A dated manual record can define this month's occurrence before a recurring source is configured.
+    for(const entry of relevantSchedules){
+        const concept=recurringIncomeConcept(entry),month=entry.occurrenceMonth||entry.period||entry.date?.slice(0,7);
+        if(!concept||!validMonth(month)||month<start||month>through.slice(0,7))continue;
+        const id=recurringIncomeId(concept,month);
+        if(!occurrences.some(o=>o.id===id))append({id,conceptId:concept,aliases:[],origins:[],rank:0,
+            sourceId:entry.sourceId,payoutId:entry.payoutId,occurrenceMonth:month,name:recurringIncomeConcepts[concept],
+            amount:entry.amount,date:entry.date,accountId:entry.accountId});
     }
     const byCanonical=new Map(), pending=[];
     for(const entry of data.scheduled){
         const explicit=reconciled[entry.id]||entry.canonicalIncomeId||entry.occurrenceId;
         const source=entry.sourceId||entry.seriesId||entry.incomeSourceId;
         const period=entry.occurrenceMonth||entry.period||entry.date?.slice(0,7);
-        const candidates=occurrences.filter(o=>explicit?[o.id,o.legacyId].includes(explicit):[o.id,o.legacyId].includes(entry.id)
-            ||source===o.sourceId&&period===o.occurrenceMonth&&
-            (entry.payoutId!=null?String(entry.payoutId)===String(o.payoutId):entry.payoutIndex==null||entry.payoutIndex===o.payoutIndex));
-        if(candidates.length===1){
+        const concept=recurringIncomeConcept(entry);
+        const byId=id=>occurrences.filter(o=>id&&[o.id,...o.aliases].includes(id));
+        let candidates=specialIncome(entry)?[]:byId(explicit||entry.id);
+        if(!explicit&&!candidates.length&&!specialIncome(entry)){
+            if(concept)candidates=occurrences.filter(o=>o.conceptId===concept&&o.occurrenceMonth===period);
+            else if(source)candidates=occurrences.filter(o=>period===o.occurrenceMonth&&o.origins.some(origin=>
+                source===origin.sourceId&&(entry.payoutId!=null?String(entry.payoutId)===String(origin.payoutId):
+                    entry.payoutIndex==null||entry.payoutIndex===origin.payoutIndex)));
+            else if(['ips','mspbs'].includes(incomeWords(entry.name)))
+                candidates=occurrences.filter(o=>o.occurrenceMonth===period&&o.conceptId?.startsWith(incomeWords(entry.name)+'-'));
+        }
+        const unnamedGroup=!concept&&!source&&!explicit&&!specialIncome(entry)&&['ips','mspbs'].includes(incomeWords(entry.name))
+            &&!byId(entry.id).length&&entry.status!=='cancelled';
+        if(candidates.length===1&&!unnamedGroup){
             const id=candidates[0].id;
             const matches=byCanonical.get(id)||[];
             matches.push(entry);byCanonical.set(id,matches);claimed.add(entry.id);
-        }else if(candidates.length>1){
+        }else if(candidates.length>1||unnamedGroup){
             pending.push({...entry,review:'Elegí el desembolso de esta fuente'});
             for(const o of candidates)blocked.set(o.id,'Hay una previsión de esta fuente sin desembolso identificado');
             claimed.add(entry.id);
-        }else if(explicit&&period>=start&&period<=through.slice(0,7)&&entry.status!=='cancelled'){
+        }else if(explicit&&!specialIncome(entry)&&period>=start&&period<=through.slice(0,7)&&entry.status!=='cancelled'){
             pending.push({...entry,review:'La ocurrencia vinculada no está disponible en este periodo'});
             claimed.add(entry.id);
         }else if(!entry.independent&&!source&&entry.status!=='cancelled'&&entry.name){
             // Similarity is a review hint only. It does not establish an identity.
             const institution=entry.institution||entry.salaryIncomeInstitution;
             const similar=occurrences.filter(o=>o.occurrenceMonth===period&&
-                (incomeName(o.name)===incomeName(entry.name)||institution&&incomeName(o.institution)===incomeName(institution)));
+                ([o.name,o.legacyName].some(name=>incomeName(name)===incomeName(entry.name))||institution&&incomeName(o.institution)===incomeName(institution)));
             if(similar.length){
                 pending.push({...entry,review:'Confirmá si es un ingreso independiente o si ya está previsto en la fuente'});
                 claimed.add(entry.id);
@@ -237,18 +335,39 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
     function consolidate(base){
         const matches=byCanonical.get(base.id)||[];
         const activeMatches=matches.filter(o=>o.status!=='cancelled');
-        const primary=activeMatches.at(-1)||matches.findLast(o=>!o.cancelledDuplicate);
-        const unique=new Set(activeMatches.map(o=>JSON.stringify([o.invoicedAmount??o.amount,o.date,o.status,o.accountId])));
-        const review=blocked.get(base.id)||(unique.size>1?'Hay previsiones incompatibles que comparten esta ocurrencia':null);
-        const item={...base,...primary};
-        // A monthly invoice takes precedence over every estimate, including a legacy scheduled estimate.
-        if(primary?.invoicedAmount==null&&base.invoicedAmount!=null)item.invoicedAmount=base.invoicedAmount;
-        const aliases=[...new Set([base.id,base.legacyId,...matches.flatMap(m=>[m.id,...(m.aliases||[])])].filter(Boolean))];
-        return {...item,canonicalId:base.id,sourceId:base.sourceId,payoutId:base.payoutId,occurrenceMonth:base.occurrenceMonth,
-            institution:base.institution,aliases,review,
-            accountId:targets[item.id]??targets[base.id]??targets[base.legacyId]??primary?.accountId??base.accountId};
+        const invoice=activeMatches.findLast(o=>o.invoicedAmount!=null);
+        const received=activeMatches.findLast(o=>o.status==='received');
+        const primary=invoice||received||activeMatches.at(-1)||matches.findLast(o=>!o.cancelledDuplicate)||(!base.rank?matches.at(-1):null);
+        const conflicting=values=>new Set(values.filter(value=>value!=null)).size>1;
+        const invoiceValues=[base.invoicedAmount,...activeMatches.map(o=>o.invoicedAmount)];
+        const conflict=conflicting(invoiceValues)||(!invoiceValues.some(v=>v!=null)&&conflicting(activeMatches.map(o=>o.amount)))
+            ||conflicting(activeMatches.map(o=>o.date))||conflicting(activeMatches.map(o=>o.accountId));
+        const review=blocked.get(base.id)||(conflict?'Hay previsiones incompatibles que comparten esta ocurrencia':
+            base.configurationReview&&(!primary||!base.conceptId)?'Revisá la configuración de la fuente heredada':null);
+        const applicable=(data.salaryChanges||[]).filter(c=>base.date&&c.date<=base.date&&base.origins.some(o=>
+            c.targetIncomeId===o.sourceId&&(c.payoutId!=null?String(c.payoutId)===String(o.payoutId):o.payoutIndex===0)));
+        const latest=status=>applicable.filter(c=>c.status===status).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
+        const confirmed=latest('confirmed'),planned=latest('planned');
+        const allowPlanned=scenario==='optimistic'||scenario==='custom'&&s.planning?.incomeScenario?.includePlannedRaises===true;
+        const change=allowPlanned&&planned&&(!confirmed||planned.date>=confirmed.date)?planned:confirmed;
+        const item={...base,amount:base.amount+(change?.netDelta||0),...primary};
+        if(received)item.status='received';
+        if(primary?.invoicedAmount==null&&base.invoicedAmount!=null){
+            item.invoicedAmount=base.invoicedAmount;
+            if(!primary?.date)item.date=base.date;
+        }
+        const aliases=[...new Set([base.id,...base.aliases,...matches.flatMap(m=>[m.id,...(m.aliases||[])])].filter(Boolean))];
+        const targetKey=[base.id,item.id,...aliases].find(id=>Object.hasOwn(targets,id));
+        return {...item,id:base.conceptId?base.id:item.id,name:base.conceptId?base.name:item.name,
+            canonicalId:base.id,conceptId:base.conceptId,sourceId:base.sourceId,payoutId:base.payoutId,occurrenceMonth:base.occurrenceMonth,
+            institution:base.institution,origins:base.origins,aliases,review,
+            accountId:targetKey==null?primary?.accountId??activeMatches.findLast(o=>o.accountId!=null)?.accountId??base.accountId:targets[targetKey],accountOverride:targetKey!=null};
     }
-    const rows=occurrences.map(consolidate).concat(pending,data.scheduled.filter(i=>!claimed.has(i.id)));
+    const rows=occurrences.map(consolidate).concat(pending,data.scheduled.filter(i=>!claimed.has(i.id)).map(i=>{
+        const source=i.sourceId||i.seriesId||i.incomeSourceId;
+        return !specialIncome(i)&&data.fixed.some(f=>f.id===source)
+            ?{...i,review:'Identificá el concepto de la fuente heredada'}:i;
+    }));
     // Keep each receipt attached to exactly one occurrence. Aliases are never used to change the real ledger.
     const owners=new Map(), ambiguous=new Set();
     for(const i of rows)for(const alias of new Set([i.id,...(i.aliases||[])])){
@@ -265,7 +384,7 @@ export function incomes(s,d,through,{includePending=false,includeSettled=false,s
         const review=i.review||(ambiguous.has(i)?'Un identificador de cobro apunta a dos previsiones':i.status==='received'&&amount>0&&!receipts.length?'Cobro marcado como recibido sin movimiento vinculado':null);
         const remaining=['cancelled','received'].includes(i.status)?0:Math.max(0,amount-collected);
         return {...i,amount,estimatedAmount:i.amount,collected,receiptIds:receipts.map(t=>t.id),remaining,
-            review,accountId:Object.hasOwn(targets,i.id)?targets[i.id]:i.accountId??defaults[i.sourceId],
+            review,accountId:i.accountOverride?i.accountId:Object.hasOwn(targets,i.id)?targets[i.id]:i.accountId??defaults[i.sourceId],
             state:review?'review':i.status==='cancelled'?'cancelled':i.status==='received'||collected>=amount&&collected>0?'received':
                 collected?'partial':i.invoicedAmount!=null?'invoiced':'estimated'};
     }).filter(i=>(includeSettled||!i.review&&i.remaining>0)&&(!i.optional&&!i.extraordinary||i.enabled===true)
@@ -364,7 +483,8 @@ export function withholdingMatches(o,i){
     if(!i)return false;
     if(o.salaryOccurrenceId)return [i.id,i.canonicalId,...(i.aliases||[])].includes(o.salaryOccurrenceId);
     if(!o.dueDate||i.occurrenceMonth!==o.dueDate.slice(0,7)&&i.date?.slice(0,7)!==o.dueDate.slice(0,7))return false;
-    if(o.salarySourceId)return i.sourceId===o.salarySourceId&&(o.salaryPayoutId==null||String(i.payoutId)===String(o.salaryPayoutId));
+    if(o.salarySourceId)return (i.origins?.length?i.origins:[i]).some(origin=>
+        origin.sourceId===o.salarySourceId&&(o.salaryPayoutId==null||String(origin.payoutId)===String(o.salaryPayoutId)));
     return !!(o.salaryIncomeInstitution&&incomeName(o.salaryIncomeInstitution)===incomeName(i.institution));
 }
 
@@ -416,6 +536,9 @@ export function projectionReviews(s,d,through,{scenario='base'}={}){
         }
         else if(o.essential&&!o.dueDate)results.push({id:o.id,kind:'obligation',name:o.name,reason:'Falta vencimiento de una obligación'});
     }
+    const duplicates=possibleDuplicateMovements(s);
+    if(duplicates.length)results.push({id:'transaction-duplicates',kind:'movement',name:'Movimientos por conciliar',
+        reason:'Hay coincidencias en el libro. Revisá los pares en Movimientos.'});
     for(const card of s.cards){
         const ledger=C.cardLedger(s,card);
         if(card.currentDebt==null||ledger.buckets.some(b=>b.opening&&b.amount&&!b.due))
@@ -471,10 +594,16 @@ export function overview(s,d=today(),{horizon}={}){
     const h=horizon??(nextLater?addDays(nextLater.date,-1):addDays(d,30));
     const obs=obligations(s,h),bs=budgetView(s,d);
     const salaryPlans=withholdingAllocations(obs,future.filter(i=>i.date>=d));
-    const essentials=obs.filter(o=>(o.essential||o.fundingIncomeId||o.collectionMode==='salary_withheld_at_credit')&&o.dueDate&&o.dueDate<=h)
+    const plannedDebts=cardFundingPlans(s,d);
+    const openingCovered=new Set([
+        ...obs.filter(full=>full.dueDate&&full.dueDate<=h&&(full.essential||full.fundingIncomeId)
+            &&s.cards.some(c=>c.id===full.id)).map(o=>o.id),
+        ...plannedDebts.filter(p=>p.opening&&p.due&&p.due<=h).map(o=>o.id)
+    ]);
+    const essentials=obs.filter(o=>!openingCovered.has(o.minimumOf)
+        &&(o.essential||o.fundingIncomeId||o.collectionMode==='salary_withheld_at_credit')&&o.dueDate&&o.dueDate<=h)
         .map(o=>salaryPlans.has(o.id)?{...o,remaining:salaryPlans.get(o.id).remaining}:o).filter(o=>o.remaining>0);
     const goals=goalCommitments(s,h);
-    const plannedDebts=cardFundingPlans(s,d);
     const openingEarly=plannedDebts.filter(p=>p.opening&&p.due&&p.due<=h&&!essentials.some(o=>o.id===p.id));
     const commitments=[...essentials,...goals].reduce((n,o)=>n+o.remaining,0)+openingEarly.reduce((n,p)=>n+p.amount,0);
     const budgets=bs.filter(b=>b.protected&&(!b.protectUntil||b.protectUntil<=h||!b.reserveAtEnd));
@@ -653,6 +782,51 @@ export function undo(s,id){
     }
     for(const entry of group)entry.voided=true;
     return s;
+}
+function duplicatePairKey(a,b){
+    return JSON.stringify([a,b].sort());
+}
+export function possibleDuplicateMovements(book){
+    const through=book.transactions.reduce((last,t)=>t.date>last?t.date:last,book.metadata.cutoffDate);
+    const aliases=new Map(incomes(book,book.metadata.cutoffDate,through,{includePending:true,includeSettled:true})
+        .flatMap(i=>[i.id,...(i.aliases||[])].map(alias=>[alias,i.id])));
+    const reviewed=book.settings.reviewedDuplicateMovements;
+    const decisions=new Set(Array.isArray(reviewed)?reviewed:[]), groups=new Map(), pairs=[];
+    for(const t of book.transactions){
+        if(t.historical||t.voided||t.adjustment||t.reconciliationOnly||t.cardAction==='ledger_adjustment')continue;
+        const key=JSON.stringify([t.date,t.type,t.amount,t.accountId,t.toAccountId,t.cardId,t.debitCardId,t.cardAction,
+            t.affectsBalance===false,t.promoAction,t.purchaseId,t.refundDestination]);
+        const candidates=groups.get(key)||[];
+        for(const other of candidates){
+            const pair=duplicatePairKey(t.id,other.id);
+            if(decisions.has(pair)||t.reference&&other.reference&&t.reference!==other.reference)continue;
+            if(['salaryBatchId','settlementBatchId','goalPurchaseId'].some(field=>t[field]&&t[field]===other[field]))continue;
+            const income=t.incomeId&&(aliases.get(t.incomeId)||t.incomeId);
+            const otherIncome=other.incomeId&&(aliases.get(other.incomeId)||other.incomeId);
+            if(income&&otherIncome&&income!==otherIncome||t.obligationId&&other.obligationId&&t.obligationId!==other.obligationId)continue;
+            const label=incomeWords(t.description||t.name);
+            const evidence=(t.reference&&t.reference===other.reference)||(income&&income===otherIncome)
+                ||(t.obligationId&&t.obligationId===other.obligationId)||(label&&label===incomeWords(other.description||other.name));
+            if(evidence)pairs.push({id:pair,first:other,second:t});
+        }
+        candidates.push(t);
+        groups.set(key,candidates);
+    }
+    return pairs;
+}
+
+export function reconcileDuplicateMovement(book,pairId,decision){
+    const pair=possibleDuplicateMovements(book).find(p=>p.id===pairId);
+    if(!pair)throw Error('La coincidencia ya no requiere revisión');
+    const next=structuredClone(book);
+    if(decision==='distinct'){
+        (next.settings.reviewedDuplicateMovements??=[]).push(pairId);
+    }else if([pair.first.id,pair.second.id].includes(decision)){
+        const keep=decision===pair.first.id?pair.second:pair.first;
+        undo(next,decision);
+        if(next.transactions.find(t=>t.id===keep.id).voided)throw Error('Los movimientos pertenecen al mismo lote');
+    }else throw Error('Elegí una resolución');
+    return next;
 }
 export function importState(current,incoming){validate(incoming);if(JSON.stringify(current)===JSON.stringify(incoming))return current;return structuredClone(incoming)}
 

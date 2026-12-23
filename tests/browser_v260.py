@@ -32,9 +32,9 @@ def run(browser, url, site, output):
     book = json.loads((ROOT / "demo.json").read_text())
     book["metadata"]["cutoffDate"] = "2026-12-01"
     book["accounts"] += [{"id": "cash", "name": "Caja ficticia", "openingBalance": 20000}]
-    book["incomes"]["fixed"] = [{"id": "salary", "name": "Sueldo ficticio", "accountId": "demo",
-                                 "payouts": [{"day": 25, "amount": 300000}]}]
-    book["incomes"]["scheduled"] = [{"id": "ambiguous", "name": "Sueldo ficticio",
+    book["incomes"]["fixed"] = [{"id": "salary", "name": "MSPBS vínculo 1", "accountId": "demo",
+                                 "institution": "MSPBS", "payouts": [{"day": 25, "amount": 300000}]}]
+    book["incomes"]["scheduled"] = [{"id": "ambiguous", "name": "Cobro por confirmar", "institution": "MSPBS",
                                      "date": "2026-12-25", "amount": 300000}]
     book["transactions"] = [
         {"id": "void", "type": "expense", "description": "Gasto ficticio anulado",
@@ -54,7 +54,7 @@ def run(browser, url, site, output):
     for name in asset_list():
         shutil.copy(ROOT / name, site / name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':19'))&&!keys.some(k=>k.endsWith(':18')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':20'))&&!keys.some(k=>k.endsWith(':18')))")
     ctx.set_offline(True)
     page.reload()
     balance(page, 1005000)

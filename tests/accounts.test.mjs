@@ -57,7 +57,7 @@ test('los ingresos previstos vinculados mantienen el saldo hasta una confirmaci�
 
 test('el destino de un ingreso recurrente se modifica por ocurrencia sin alterar las demás fechas',()=>{
     const s=book();
-    s.incomes.fixed=[{id:'salary',name:'Ingreso ficticio',accountId:'a',payouts:[{day:18,amount:25_000}]}];
+    s.incomes.fixed=[{id:'salary',name:'MSPBS vínculo 1',accountId:'a',payouts:[{day:18,amount:25_000}]}];
     const through='2026-02-20';
     const before=E.incomes(s,date,through);
     const changed=F.assignIncomeDestination(s,before[0].id,'b',date);

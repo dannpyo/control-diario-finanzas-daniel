@@ -41,6 +41,7 @@ export function migrate(book){
     const next=structuredClone(book);
     const flags=next.planning||{};
     E.validate(next);
+    E.migrateIncomeIdentity(next);
     migratePlanning(next);
     migrateBudgets(next);
     const inferred=new Set(Array.isArray(flags.reconciliationTransferIds)?flags.reconciliationTransferIds:[]);
