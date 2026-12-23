@@ -26,15 +26,17 @@ test('factura cero, excepción individual, destinos, cobro parcial y feriados',(
 test('retención contractual conserva vencimiento y deja exactamente el neto en la cuenta',()=>{
     const s=book();s.incomes.fixed=[{id:'f',name:'MSPBS vínculo 1',payouts:[{day:15,amount:90000}]}];
     s.obligations=[{id:'cuota',dueDate:'2026-01-05',amount:30000,essential:true,automatic:true,collectionMode:'salary_withheld_at_credit',salarySourceId:'f'}];
-    assert.equal(E.overview(s,day).commitments,0);
-    const flow=E.forecast(s,day,20);assert.equal(flow[4].minus,0);assert.equal(flow[14].minus,30000);
+    assert.equal(E.overview(s,day).commitments,30000);
+    const flow=E.forecast(s,day,20);assert.equal(flow[4].bankOut,30000);assert.equal(flow[14].minus,0);
     const debits=[{obligationId:'cuota',amount:30000}];
     for(const [amount,amountMode] of [[60000,'net'],[90000,'gross']]){
         const next=E.recordSalary(s,{amount,amountMode,date:'2026-01-15',accountId:'a',sourceId:'f',incomeId:'f:2026-01:0'},debits);
         assert.equal(E.balance(next),160000);assert.equal(next.transactions[0].amount,90000);
         assert.equal(E.obligations(next,'2026-01-31').length,0);
     }
-    assert.throws(()=>E.recordSalary(s,{amount:60000,date:'2026-02-04',sourceId:'f',accountId:'a'},debits));
+    const late=E.recordSalary(s,{amount:60000,date:'2026-02-04',sourceId:'f',accountId:'a'},debits);
+    assert.equal(E.paid(late,'cuota'),30000);
+    assert.equal(late.obligations[0].dueDate,'2026-01-05');
 });
 test('ajuste legado y liquidación múltiple preservan deuda, gasto y saldo',()=>{
     const s=book();s.cards=[{id:'c',currentDebt:100,closingDay:15,dueDay:5,creditLimit:9000}];

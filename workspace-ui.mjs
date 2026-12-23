@@ -616,10 +616,7 @@ export function createWorkspaceUI(ctx) {
             +amountInput('payment','Cuota habitual',loan.monthlyPayment??loan.installmentAmount)
             +fld('rate','Tasa anual nominal (%)','number',loan.rateTan??'','step="any" min="0"')
             +amountInput('fees','Cargos mensuales conocidos',loan.monthlyFees)
-            +opt('collection','Forma de cobro',[['regular','Pago por cuenta'],['salary_withheld_at_credit','Retención al acreditar salario']],loan.collectionMode)
-            +opt('source','Fuente salarial',[['','Por institución o sin definir'],...state().incomes.fixed.map(i=>[i.id,i.name])],loan.salarySourceId)
-            +note('institution','Institución para retenciones de grupo',loan.salaryIncomeInstitution)
-            +opt('occurrence','Ocurrencia salarial exacta',[['','Sin seleccionar'],...E.incomes(state(),day(),E.addDays(day(),90)).filter(i=>i.sourceId).map(i=>[i.canonicalId||i.id,i.name+' · '+D(i.date)])],loan.salaryOccurrenceId)
+            +opt('collection','Forma de cobro',[['regular','Pago por cuenta'],['salary_withheld_at_credit','Descuento confirmado con el salario']],loan.collectionMode)
             +note('note','Nota de actualización',loan.principalNote)
             +`<details><summary>Cronograma registrado</summary>${(Array.isArray(loan.paymentSchedule)?loan.paymentSchedule:[]).map(x=>
                 row(D(x.dueDate||x.date)||'Fecha por confirmar',M(x.amount??x.installmentAmount??0),
@@ -630,7 +627,7 @@ export function createWorkspaceUI(ctx) {
             f=>update(next=>{
                 const target=next.loans.find(l=>l.id===loan.id);
                 target.principalHistory=[...(target.principalHistory||[]),{date:day(),previous:target.outstandingPrincipal??null}];
-                Object.assign(target,{outstandingPrincipal:f.principal===''?null:Number(f.principal),principalNote:f.note,monthlyPayment:f.payment===''?null:+f.payment,rateTan:f.rate===''?null:+f.rate,monthlyFees:f.fees===''?null:+f.fees,collectionMode:f.collection,salarySourceId:f.source||null,salaryIncomeInstitution:f.institution.trim()||null,salaryOccurrenceId:f.occurrence||null});
+                Object.assign(target,{outstandingPrincipal:f.principal===''?null:Number(f.principal),principalNote:f.note,monthlyPayment:f.payment===''?null:+f.payment,rateTan:f.rate===''?null:+f.rate,monthlyFees:f.fees===''?null:+f.fees,collectionMode:f.collection});
             }));
     }
 

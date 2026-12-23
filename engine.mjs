@@ -135,7 +135,7 @@ function healthEntries(s,through,maximum=false){
         &&!s.obligations.some(o=>o.id===x.id)).map(x=>({...x,amount:x.amount??config.prices?.[x.visitType]??0,
             dueDate:x.date,kind:'health',name:x.name||'Consulta de salud',essential:true}));
 }
-export function obligations(s,through,{maximum=false}={}){const refinanced=new Set(s.loans.filter(l=>l.status==='refinanced').map(l=>l.id));const a=s.obligations.map(o=>{const l=s.loans.find(l=>l.id===(o.loanId||o.sourceId));const rule=s.planning?.salaryWithholding?.[l?.id||o.id];return {...o,collectionMode:o.collectionMode??l?.collectionMode??rule?.collectionMode,salarySourceId:o.salarySourceId??l?.salarySourceId??rule?.sourceId,salaryOccurrenceId:o.salaryOccurrenceId??l?.salaryOccurrenceId??rule?.occurrenceId,salaryPayoutId:o.salaryPayoutId??l?.salaryPayoutId??rule?.payoutId,salaryIncomeInstitution:o.salaryIncomeInstitution??l?.salaryIncomeInstitution??rule?.institution}}).filter(o=>!['cancelled','paid','archived'].includes(o.status)&&!refinanced.has(o.sourceId)&&!refinanced.has(o.loanId));const ids=new Set(s.obligations.map(o=>o.id));
+export function obligations(s,through,{maximum=false}={}){const refinanced=new Set(s.loans.filter(l=>l.status==='refinanced').map(l=>l.id));const a=s.obligations.map(o=>{const l=s.loans.find(l=>l.id===(o.loanId||o.sourceId));const rule=s.planning?.salaryWithholding?.[l?.id||o.id];return {...o,loanId:o.loanId??l?.id,essential:o.essential??!!l,collectionMode:o.collectionMode??l?.collectionMode??rule?.collectionMode,salarySourceId:o.salarySourceId??l?.salarySourceId??rule?.sourceId,salaryOccurrenceId:o.salaryOccurrenceId??l?.salaryOccurrenceId??rule?.occurrenceId,salaryPayoutId:o.salaryPayoutId??l?.salaryPayoutId??rule?.payoutId,salaryIncomeInstitution:o.salaryIncomeInstitution??l?.salaryIncomeInstitution??rule?.institution}}).filter(o=>!['cancelled','paid','archived'].includes(o.status)&&!refinanced.has(o.sourceId)&&!refinanced.has(o.loanId));const ids=new Set(s.obligations.map(o=>o.id));
 for(const loan of s.loans.filter(l=>!['refinanced','paid','cancelled','archived'].includes(l.status))){
     const matched=new Set();
     for(const [index,x] of (Array.isArray(loan.paymentSchedule)?loan.paymentSchedule:[]).entries()){
@@ -488,42 +488,21 @@ function dailyProvisions(s,d,entries,budgets){
     return planned;
 }
 
-export function withholdingMatches(o,i){
-    if(!i)return false;
-    if(o.salaryOccurrenceId)return [i.id,i.canonicalId,...(i.aliases||[])].includes(o.salaryOccurrenceId);
-    if(!o.dueDate||i.occurrenceMonth!==o.dueDate.slice(0,7)&&i.date?.slice(0,7)!==o.dueDate.slice(0,7))return false;
-    if(o.salarySourceId)return (i.origins?.length?i.origins:[i]).some(origin=>
-        origin.sourceId===o.salarySourceId&&(o.salaryPayoutId==null||String(origin.payoutId)===String(o.salaryPayoutId)));
-    return !!(o.salaryIncomeInstitution&&incomeName(o.salaryIncomeInstitution)===incomeName(i.institution));
+const committedObligation=o=>o.essential||o.loanId||o.collectionMode==='salary_withheld_at_credit';
+export function salaryDebitOptions(s,date){
+    const through=addDays(date,45);
+    return obligations(s,through).filter(o=>o.kind!=='card_cycle'&&!s.cards.some(c=>c.id===o.id||c.id===o.minimumOf)
+        &&(o.loanId||o.collectionMode==='salary_withheld_at_credit'
+            ?!o.dueDate||o.dueDate<=through
+            :o.automatic&&o.dueDate?.slice(0,7)===date.slice(0,7)&&!paid(s,o.id)));
 }
 
-function withholdingAllocations(obligations,income){
-    const room=new Map(income.map(i=>[i.id,i.remaining]));
-    const result=new Map();
-    const specificity=o=>o.salaryOccurrenceId?3:o.salarySourceId&&o.salaryPayoutId!=null?2:o.salarySourceId?1:0;
-    const retained=obligations.filter(o=>o.collectionMode==='salary_withheld_at_credit')
-        .sort((a,b)=>specificity(b)-specificity(a)||(a.dueDate||'').localeCompare(b.dueDate||''));
-    for(const o of retained){
-        let remaining=o.remaining;
-        const parts=[];
-        for(const i of income.filter(i=>withholdingMatches(o,i))){
-            const amount=Math.min(remaining,room.get(i.id)||0);
-            if(!amount)continue;
-            parts.push({incomeId:i.id,date:i.date,accountId:i.accountId,amount});
-            remaining-=amount;room.set(i.id,room.get(i.id)-amount);
-        }
-        result.set(o.id,{parts,remaining});
-    }
-    return result;
-}
-
-export function salaryBreakdown(s,rows,through){
-    const plans=withholdingAllocations(obligations(s,through),rows.filter(i=>i.remaining&&!i.review));
+export function salaryBreakdown(s,rows){
+    const real=active(s);
     return new Map(rows.map(i=>{
-        const forecast=[...plans.values()].flatMap(p=>p.parts).filter(p=>p.incomeId===i.id).reduce((n,p)=>n+p.amount,0);
-        const receiptIds=new Set(i.receiptIds),real=active(s),batches=new Set(real.filter(t=>receiptIds.has(t.id)&&t.salaryBatchId).map(t=>t.salaryBatchId));
+        const receiptIds=new Set(i.receiptIds),batches=new Set(real.filter(t=>receiptIds.has(t.id)&&t.salaryBatchId).map(t=>t.salaryBatchId));
         const paid=real.filter(t=>t.type==='expense'&&batches.has(t.salaryBatchId)).reduce((n,t)=>n+t.amount,0);
-        return [i.id,{forecast,paid,credited:i.collected-paid,netRemaining:i.remaining-forecast}];
+        return [i.id,{paid,credited:i.collected-paid}];
     }));
 }
 
@@ -533,17 +512,11 @@ export function projectionReviews(s,d,through,{scenario='base'}={}){
     const open=obligations(s,through);
     for(const i of rows.filter(i=>i.review||i.remaining&&(!i.date||i.date<d&&i.date>=d.slice(0,7)+'-01')))
         results.push({id:i.id,kind:'income',name:i.name,reason:i.review||(i.date?'Cobro vencido sin conciliar':'Falta fecha de cobro')});
-    const available=rows.filter(i=>!i.review&&i.remaining&&i.date>=d);
-    const allocations=withholdingAllocations(open,available);
     for(const o of open){
         if(o.kind==='card_cycle'&&(!o.dueDate||o.dueDate<=through)&&o.verificationStatus==='estimated')
             results.push({id:o.id,kind:'card',name:o.name,reason:'Vencimiento estimado, confirmá el extracto'});
-        else if(o.collectionMode==='salary_withheld_at_credit'&&(!o.dueDate||o.dueDate<=through)){
-            const plan=allocations.get(o.id);
-            if(plan?.remaining)results.push({id:o.id,kind:'withholding',name:o.name,reason:'Retención sin cobro vinculado suficiente'});
-            else if(!o.dueDate)results.push({id:o.id,kind:'withholding',name:o.name,reason:'Vencimiento contractual por confirmar'});
-        }
-        else if(o.essential&&!o.dueDate)results.push({id:o.id,kind:'obligation',name:o.name,reason:'Falta vencimiento de una obligación'});
+        else if(committedObligation(o)&&!o.dueDate)
+            results.push({id:o.id,kind:'obligation',name:o.name,reason:'Falta vencimiento de una obligación'});
     }
     const duplicates=possibleDuplicateMovements(s);
     if(duplicates.length)results.push({id:'transaction-duplicates',kind:'movement',name:'Movimientos por conciliar',
@@ -562,12 +535,10 @@ export function cardFundingPlans(s,d,{scenario='base'}={}){
     if(!selected.length&&!s.obligations.some(o=>o.fundingIncomeId))return [];
     const income=incomes(s,addDays(d,1),addDays(d,366),{scenario});
     const obligationsForFunding=obligations(s,addDays(d,366));
-    const retention=withholdingAllocations(obligationsForFunding,income);
     const room=new Map(income.map(i=>{
-        const withheld=[...retention.values()].flatMap(o=>o.parts).filter(p=>p.incomeId===i.id).reduce((n,p)=>n+p.amount,0);
-        const due=obligationsForFunding.filter(o=>o.essential&&o.kind!=='card_cycle'&&o.collectionMode!=='salary_withheld_at_credit'
+        const due=obligationsForFunding.filter(o=>committedObligation(o)&&o.kind!=='card_cycle'
             &&!o.fundingIncomeId&&o.accountId&&o.accountId===i.accountId&&o.dueDate?.slice(0,7)===i.date.slice(0,7)).reduce((n,o)=>n+o.remaining,0);
-        return [i.id,Math.max(0,i.remaining-withheld-due)];
+        return [i.id,Math.max(0,i.remaining-due)];
     }));
     const cycles=C.cardObligations(s);
     const pending=selected.flatMap(card=>{
@@ -603,7 +574,6 @@ export function overview(s,d=today(),{horizon}={}){
     const future=incomes(s,d,addDays(d,62)),next=future[0],nextLater=future.find(i=>i.date>d);
     const h=horizon??(nextLater?addDays(nextLater.date,-1):addDays(d,30));
     const obs=obligations(s,h),bs=budgetView(s,d);
-    const salaryPlans=withholdingAllocations(obs,future.filter(i=>i.date>=d));
     const plannedDebts=cardFundingPlans(s,d);
     const openingCovered=new Set([
         ...obs.filter(full=>full.dueDate&&full.dueDate<=h&&(full.essential||full.fundingIncomeId)
@@ -611,8 +581,7 @@ export function overview(s,d=today(),{horizon}={}){
         ...plannedDebts.filter(p=>p.opening&&p.due&&p.due<=h).map(o=>o.id)
     ]);
     const essentials=obs.filter(o=>!openingCovered.has(o.minimumOf)
-        &&(o.essential||o.fundingIncomeId||o.collectionMode==='salary_withheld_at_credit')&&o.dueDate&&o.dueDate<=h)
-        .map(o=>salaryPlans.has(o.id)?{...o,remaining:salaryPlans.get(o.id).remaining}:o).filter(o=>o.remaining>0);
+        &&(committedObligation(o)||o.fundingIncomeId)&&o.dueDate&&o.dueDate<=h);
     const goals=goalCommitments(s,h);
     const openingEarly=plannedDebts.filter(p=>p.opening&&p.due&&p.due<=h&&!essentials.some(o=>o.id===p.id));
     const commitments=[...essentials,...goals].reduce((n,o)=>n+o.remaining,0)+openingEarly.reduce((n,p)=>n+p.amount,0);
@@ -695,29 +664,54 @@ export function addMovement(s, input) {
     return s;
 }
 
+export function canReconcileSalaryReceipt(t){
+    return t?.type==='income'&&!t.voided&&!t.historical&&t.affectsBalance!==false
+        &&!t.salaryBatchId&&!t.adjustment&&!t.reconciliationOnly&&!t.cardAction&&!t.promoAction;
+}
+
 export function recordSalary(s, income, debits) {
-    if (!int(income.amount) || !Array.isArray(debits)) throw Error('Importe acreditado inválido');
-    const receipt=incomes(s,income.date,addDays(income.date,62),{includePending:true,includeSettled:true})
-        .find(i=>i.id===income.incomeId||i.aliases?.includes(income.incomeId));
-    const context=receipt||{id:income.incomeId,sourceId:income.sourceId,institution:income.institution,date:income.date};
-    const ids = new Set();
-    for (const debit of debits) {
-        const id = debit.obligationId;
-        if (ids.has(id) || !obligations(s, addDays(income.date, 45)).some(o => o.id === id && o.automatic && (o.dueDate?.slice(0,7)===income.date.slice(0,7)||o.salaryOccurrenceId&&withholdingMatches(o,context)) && (!paid(s,id)||o.collectionMode==='salary_withheld_at_credit') && (!(o.salarySourceId||o.salaryIncomeInstitution||o.salaryOccurrenceId)||withholdingMatches(o,context)))) {
-            throw Error('Débito automático ya registrado o inválido');
-        }
+    if(!Array.isArray(debits))throw Error('Descuentos inválidos');
+    const previous=income.existingMovementId?s.transactions.find(t=>t.id===income.existingMovementId):null;
+    if(income.existingMovementId&&(!canReconcileSalaryReceipt(previous)||!debits.length))
+        throw Error('Seleccioná una acreditación activa sin conciliar y al menos una cuota');
+    const date=previous?.date??income.date, accountId=previous?.accountId??income.accountId;
+    const amount=previous?.amount??income.amount;
+    if(!validDate(date)||!int(amount))throw Error('Fecha o importe acreditado inválido');
+    const rows=incomes(s,date,addDays(date,90),{includePending:true,includeSettled:true});
+    const findReceipt=id=>id&&rows.find(i=>i.id===id||i.aliases?.includes(id));
+    const priorReceipt=findReceipt(previous?.incomeId);
+    const selectedReceipt=findReceipt(income.incomeId);
+    if(income.incomeId&&!selectedReceipt)throw Error('El ingreso previsto no está disponible');
+    const receipt=selectedReceipt||priorReceipt;
+    if(previous?.incomeId&&income.incomeId&&previous.incomeId!==income.incomeId&&(!priorReceipt||priorReceipt!==receipt))
+        throw Error('La acreditación ya está vinculada a otro ingreso previsto');
+    const incomeId=previous?.incomeId??income.incomeId;
+    const allowed=new Map(salaryDebitOptions(s,date).map(o=>[o.id,o]));
+    const ids=new Set();
+    for(const debit of debits){
+        const id=debit.obligationId, obligation=allowed.get(id);
+        if(ids.has(id)||!obligation)throw Error('Débito ya registrado o inválido');
+        if(!int(debit.amount)||!debit.amount||debit.amount>obligation.remaining)
+            throw Error('Pago inválido o superior a obligación pendiente');
         ids.add(id);
     }
-    const next = structuredClone(s);
-    const salaryBatchId = uid();
     const withheld=debits.reduce((sum,debit)=>sum+debit.amount,0);
-    const gross=income.amountMode==='gross'?income.amount:income.amount+withheld;
+    const gross=!previous&&income.amountMode==='gross'?amount:amount+withheld;
     if(withheld>gross)throw Error('Las retenciones superan el ingreso');
-    if(receipt&&(receipt.review||gross>receipt.remaining))throw Error('Revisá el saldo pendiente de esta ocurrencia antes de confirmar el sueldo');
-    addMovement(next, {...income, salaryBatchId, type: 'income', amount: gross});
-    for (const debit of debits) {
-        addMovement(next, {...debit, salaryBatchId, type: 'expense', date: income.date, accountId: income.accountId});
+    const alreadyCredited=previous&&receipt?.receiptIds.includes(previous.id)?previous.amount:0;
+    const missingReceipt=previous&&receipt?.review==='Cobro marcado como recibido sin movimiento vinculado';
+    if(receipt&&((receipt.review&&!missingReceipt)||gross>Math.max(0,receipt.amount-receipt.collected+alreadyCredited)))
+        throw Error('Revisá el saldo pendiente de esta ocurrencia antes de confirmar el sueldo');
+    const next=structuredClone(s), salaryBatchId=uid();
+    if(previous){
+        const target=next.transactions.find(t=>t.id===previous.id);
+        Object.assign(target,{amount:gross,incomeId,salaryBatchId,
+            salaryReconciliation:{amount:previous.amount,incomeId:previous.incomeId??null,confirmedOn:new Date().toISOString()}});
+    }else{
+        const {existingMovementId,...fields}=income;
+        addMovement(next,{...fields,incomeId,salaryBatchId,type:'income',amount:gross});
     }
+    for(const debit of debits)addMovement(next,{...debit,salaryBatchId,type:'expense',date,accountId});
     return next;
 }
 export function simulate(s,t,d){let c=structuredClone(s);addMovement(c,t);return overview(c,d)}
@@ -881,12 +875,11 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
         activity.set(day,details);
     };
     const cardLedgers=new Map(s.cards.map(c=>[c.id,C.cardLedger(s,c)]));
-    const obligationsDue=obligations(s,addDays(end,31),{maximum}).filter(o=>o.kind!=='card_cycle'&&(o.essential||o.fundingIncomeId||o.collectionMode==='salary_withheld_at_credit')
-        &&o.dueDate&&(o.dueDate<=end||o.suggestedDate&&o.suggestedDate<=end||o.salaryOccurrenceId));
-    const knownIncome=includeExpected?income:incomes(s,d,end,{scenario});
-    const salaryPlans=withholdingAllocations(obligationsDue,knownIncome);
+    const obligationsDue=obligations(s,addDays(end,31),{maximum}).filter(o=>o.kind!=='card_cycle'&&(committedObligation(o)||o.fundingIncomeId)
+        &&o.dueDate&&(o.dueDate<=end||o.suggestedDate&&o.suggestedDate<=end||o.expectedDebitDate&&o.expectedDebitDate<=end));
     const funding=includeExpected?cardFundingPlans(s,d,{scenario}):[];
-    const dateFor=o=>o.suggestedDate&&(scenario==='plan'||o.suggestedDate<o.dueDate)?o.suggestedDate:o.dueDate;
+    const dateFor=o=>o.suggestedDate&&(scenario==='plan'||o.suggestedDate<o.dueDate)?o.suggestedDate:
+        (o.loanId||o.collectionMode==='salary_withheld_at_credit')&&validDate(o.expectedDebitDate)?o.expectedDebitDate:o.dueDate;
     const openingDate=c=>{
         const item=obligationsDue.find(o=>o.id===c.id);
         return (item&&dateFor(item))||(scenario==='plan'?c.plannedSettlementDate:null)
@@ -906,13 +899,6 @@ export function forecast(s,d=today(),days=30,{includeExpected=true,scenario='bas
     for(const o of obligationsDue){
         if(o.minimumOf&&cardLedgers.has(o.minimumOf))continue;
         const date=dateFor(o);
-        if(o.collectionMode==='salary_withheld_at_credit'){
-            const plan=salaryPlans.get(o.id);
-            if(includeExpected)for(const part of plan.parts)post(outflows,part.date,part.amount,{name:o.name,accountId:part.accountId});
-            if(plan.remaining)post(outflows,date,plan.remaining,{kind:'reserve',name:o.name+' · retención sin cubrir',accountId:o.accountId});
-            covered.set(o.id,o.remaining);
-            continue;
-        }
         if(date>end)continue;
         const future=funding.find(p=>!p.cardId&&p.id===o.id);
         const amount=o.remaining-(minima.get(o.id)||0);
