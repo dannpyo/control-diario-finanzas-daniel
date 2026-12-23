@@ -12,7 +12,7 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 from browser_smoke import ROOT, balance, click, submit, upload, wait_for
-from browser_v24 import UpgradeHandler, asset_list
+from browser_v24 import UpgradeHandler, asset_list, check_layout
 from browser_wallet import finance_export
 
 
@@ -39,7 +39,7 @@ def run(page, url, site):
     for name in asset_list():
         shutil.copy(ROOT / name, site / name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':24'))&&!keys.some(k=>k.endsWith(':23')))")
+    wait_for(page, "caches.keys().then(keys=>keys.some(k=>k.endsWith(':25'))&&!keys.some(k=>k.endsWith(':23')))")
     page.context.set_offline(True)
     page.reload()
     balance(page, 988500)
@@ -70,7 +70,23 @@ def run(page, url, site):
     preview()
     submit(page)
     expect(page.locator(".daily-metric").first.locator("strong")).to_have_text("3.600 ₲")
+    expect(page.locator(".daily-metric").first).to_contain_text("Dentro del plan replanificado")
+    expect(page.locator(".daily-metric").first).to_contain_text("Máximo adicional")
+    expect(page.locator(".daily-metric").last).to_contain_text("Hasta el próximo cobro")
+    expect(page.locator(".daily-metric").last).to_contain_text("13/12/2026 · 5 días")
+    expect(page.locator(".daily-spending [role=status]")).to_contain_text("Exceso del presupuesto mensual original")
+    expect(page.locator(".hero-safe")).to_contain_text("Liquidez no comprometida")
+    for width in (320, 390):
+        page.set_viewport_size({"width": width, "height": 850})
+        check_layout(page, "Inicio", width)
     click(page, "spending-details")
+    sections = page.locator("#modal .spending-section > summary")
+    assert sections.all_text_contents() == [
+        "Presupuesto cotidiano", "Replanificación", "Liquidez", "Fondos protegidos",
+        "Obligaciones antes del próximo cobro", "Obligaciones financiadas con el próximo cobro", "Excesos por categoría"
+    ]
+    page.get_by_text("Liquidez", exact=True).click()
+    expect(page.locator("#modal .row").filter(has_text="Liquidez no comprometida")).to_be_visible()
     expect(page.locator("#modal")).to_contain_text("Exceso del plan hasta el próximo cobro")
     expect(page.locator("#modal")).to_contain_text("Esencial diario")
     page.locator("#close").click()

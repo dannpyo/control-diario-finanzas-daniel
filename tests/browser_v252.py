@@ -47,7 +47,7 @@ def run(browser, url, site, output):
     for name in asset_list():
         shutil.copy(ROOT/name,site/name)
     page.evaluate("async () => (await navigator.serviceWorker.ready).update()")
-    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':24'))&&!keys.some(k=>k.endsWith(':16')))")
+    wait_for(page,"caches.keys().then(keys=>keys.some(k=>k.endsWith(':25'))&&!keys.some(k=>k.endsWith(':16')))")
     ctx.set_offline(True)
     page.reload()
     balance(page,4220000)
@@ -67,7 +67,8 @@ def run(browser, url, site, output):
     submit(page)
     balance(page,4220000)
     expect(page.locator(".daily-metric").first).to_contain_text("220.000")
-    expect(page.locator(".daily-metric").last).to_contain_text("1.100.000")
+    expect(page.locator(".daily-metric").last).to_contain_text("2.200.000")
+    expect(page.locator(".daily-metric").last).to_contain_text("Hasta el próximo cobro")
     for width in (320,390,1280):
         page.set_viewport_size({"width":width,"height":850})
         check_layout(page,"Inicio V2.5.2",width)
