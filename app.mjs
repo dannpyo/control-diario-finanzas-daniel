@@ -176,6 +176,7 @@ if(tab==='Movimientos'){
         +[['active','Activos'],['void','Anulados'],['all','Todos']].map(([id,label])=>btn(label,'history-state',id,id===movementState?'primary':'')).join('')
         +'</div><div class="actions" aria-label="Tipo de movimiento">'
         +movementTypes.map(([id,label])=>btn(label,'history-type',id,id===movementType?'primary':'')).join('')+'</div>'
+        +movementDuplicateReviews()
         +(rows.map(t=>`<article class="entry">${workspace.transactionRow(t)}
             <div class="actions">${F.editable(t)?btn(t.salaryBatchId?'Anular lote salarial':'Anular','undo',t.id):''}</div></article>`).join('')
             ||'<p>Sin movimientos para estos filtros.</p>'));
@@ -250,7 +251,7 @@ if(tab==='Configuración') h=card('Configuración','<div class="actions">'+btn('
     +btn('Promociones y beneficios','promos')+btn('Respaldos','tab','Respaldos')+'</div>')
     +section('Administrar datos locales',btn('Borrar datos locales','reset'));
 $('app').innerHTML=h||card('Sin datos','<p>Sin registros.</p>')}
-const pendingIncome = () => E.incomes(s,d,E.addDays(d,62),{includePending:true});
+const pendingIncome = () => E.incomes(s,d,E.addDays(d,90),{includePending:true});
 const destinationOptions = () => [['','Sin cuenta asignada'],...F.orderedAccounts(s.accounts)
     .filter(a=>!a.archived).map(a=>[a.id,F.accountLabel(a)])];
 
@@ -269,7 +270,11 @@ function incomeRows(){
 function expectedIncomeView() {
     const rows=incomeRows(), list=rows.filter(i=>incomeFilter==='all'||incomeFilter==='pending'&&i.remaining>0&&i.state!=='review'||i.state===incomeFilter);
     const amounts=E.salaryBreakdown(s,rows,E.addDays(d,90));
-    const sources=s.incomes.fixed.map(i=>row(i.name,'',i.institution)+btn('Editar fuente','plan-source',i.id)).join('');
+    const sources=s.incomes.fixed.map(i=>{
+        const concepts=(i.payouts||[]).map((p,index)=>E.recurringPayoutConcept(i,p,index)).filter(Boolean);
+        return row(i.name||i.id,'',concepts.map(key=>E.recurringIncomeConcepts[key]).join(' · ')||'Fuente heredada sin concepto asignado')
+            +btn('Editar fuente','plan-source',i.id);
+    }).join('');
     const filters=[['all','Todos'],['pending','Pendientes'],['received','Cobrados'],['cancelled','Cancelados'],['review','Revisar']];
     return card('Ingresos previstos',btn('Nuevo ingreso previsto','newincome','','primary')
         +btn('Configurar guardias','plan-guards')+btn('Nueva fuente','plan-source')
@@ -287,11 +292,36 @@ function expectedIncomeView() {
         +(sources?'<details><summary>Fuentes recurrentes</summary>'+sources+'</details>':''));
 }
 
+function movementDuplicateReviews(){
+    const pairs=E.possibleDuplicateMovements(s);
+    if(!pairs.length)return '';
+    return '<details><summary>Posibles movimientos duplicados ('+pairs.length+')</summary>'
+        +pairs.map(({id,first,second})=>row(first.description||first.name||'Movimiento',M(first.amount),D(first.date)+' · '+F.accountLabel(s.accounts.find(a=>a.id===first.accountId)||{}))
+            +btn('Revisar coincidencia','movement-duplicate',id)).join('')+'</details>';
+}
+
+function openMovementDuplicate(id){
+    const pair=E.possibleDuplicateMovements(s).find(p=>p.id===id);
+    if(!pair)throw Error('La coincidencia ya no está disponible');
+    const summary=t=>row(t.description||t.name||'Movimiento',M(t.amount),[D(t.date),t.reference,t.id].filter(Boolean).join(' · '));
+    const label=t=>t.id+(t.salaryBatchId||t.goalPurchaseId||t.settlementBatchId?' (y su lote vinculado)':'');
+    open('Conciliar posibles duplicados',summary(pair.first)+summary(pair.second)
+        +select('decision','Resolución',[['','Elegí una opción'],['distinct','Conservar ambos movimientos'],
+            [pair.first.id,'Anular '+label(pair.first)],[pair.second.id,'Anular '+label(pair.second)]]),async f=>{
+            if(!f.decision)throw Error('Elegí una resolución');
+            const next=E.reconcileDuplicateMovement(s,id,f.decision);
+            if(f.decision!=='distinct'&&!confirm('¿Confirmás la anulación? Saldo consolidado resultante '+M(E.balance(next))))return false;
+            await commit(next);return true;
+        });
+}
+
 function reconcileIncome(action,id){
     const rows=incomeRows(), i=rows.find(r=>r.id===id);
     if(!i)throw Error('Ingreso previsto no disponible');
     if(action==='income-link'){
-        const attached=new Set(rows.flatMap(row=>[row.id,...(row.aliases||[])]));
+        const through=s.transactions.reduce((date,t)=>t.date>date?t.date:date,E.addDays(d,90));
+        const attached=new Set(E.incomes(s,d,through,{includePending:true,includeSettled:true})
+            .flatMap(row=>[row.id,...(row.aliases||[])]));
         const candidates=s.transactions.filter(t=>t.type==='income'&&!attached.has(t.incomeId)&&!t.voided&&!t.historical&&!t.adjustment
             &&!t.reconciliationOnly&&t.affectsBalance!==false&&t.cardAction!=='refund'&&t.promoAction!=='refund');
         if(!candidates.length)throw Error('No hay ingresos reales sin vincular');
@@ -321,7 +351,8 @@ function reconcileIncome(action,id){
                     delete aliases[entry.id];
                     for(const key of ['sourceId','seriesId','incomeSourceId','canonicalIncomeId','occurrenceId'])delete entry[key];
                     entry.independent=true;
-                }else{aliases[entry.id]=f.resolution;entry.independent=false;}
+                    entry.independentConfirmed=true;
+                }else{aliases[entry.id]=f.resolution;entry.independent=false;entry.independentConfirmed=false;}
                 await commit(next);return true;
             });
 }
@@ -878,6 +909,7 @@ if(a==='cycle-correct'){
 if(a==='card-buy'){movement('expense',{card:id});return}
 if(a==='accounts'||a==='appearance'||a==='pending'||a==='tx-edit'||a==='tx-revert'||a.startsWith('loan-')||
    /^(account-|ob-|goal-|sub-|calendar-|task-)/.test(a)) return workspace.action(a,id);
+if(a==='movement-duplicate'){openMovementDuplicate(id);return}
 if(a==='history-state'){movementState=id;render();return}
 if(a==='history-type'){movementType=id;render();return}
 if(a==='projection-scenario'){projectionScenario=id;render();return}

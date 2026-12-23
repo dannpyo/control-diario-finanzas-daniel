@@ -11,7 +11,7 @@ function book(){
     s.accounts=[{id:'a',name:'Cuenta ficticia A',openingBalance:100000},{id:'b',name:'Cuenta ficticia B',openingBalance:0}];return s;
 }
 test('factura cero, excepción individual, destinos, cobro parcial y feriados',()=>{
-    const s=book();s.incomes.fixed=[{id:'f',name:'Ficticio',payouts:[{day:10,amount:100},{day:20,amount:200,accountId:'b'}]}];
+    const s=book();s.incomes.fixed=[{id:'f',name:'IPS',payouts:[{day:10,amount:100},{day:20,amount:200,accountId:'b'}]}];
     s.incomes.defaultAccountTargets={f:'a'};
     s.incomes.variableRecurring={floorEstimate:30,targetEstimate:80,monthlyInvoices:{'2026-01':0}};
     s.planning={holidays:['2026-01-30']};
@@ -24,7 +24,7 @@ test('factura cero, excepción individual, destinos, cobro parcial y feriados',(
     assert.equal(E.balance(s),100050);
 });
 test('retención contractual conserva vencimiento y deja exactamente el neto en la cuenta',()=>{
-    const s=book();s.incomes.fixed=[{id:'f',payouts:[{day:15,amount:90000}]}];
+    const s=book();s.incomes.fixed=[{id:'f',name:'MSPBS vínculo 1',payouts:[{day:15,amount:90000}]}];
     s.obligations=[{id:'cuota',dueDate:'2026-01-05',amount:30000,essential:true,automatic:true,collectionMode:'salary_withheld_at_credit',salarySourceId:'f'}];
     assert.equal(E.overview(s,day).commitments,0);
     const flow=E.forecast(s,day,20);assert.equal(flow[4].minus,0);assert.equal(flow[14].minus,30000);
@@ -93,7 +93,7 @@ test('la reserva anterior y los consumos nuevos no duplican el respaldo de la ta
 
 test('las previsiones omiten cobros extraordinarios apagados y asignan aumentos por vínculo',()=>{
     const s=book();
-    s.incomes.fixed=[{id:'sueldo',payouts:[{id:'a',day:10,amount:100},{id:'b',day:20,amount:200}]}];
+    s.incomes.fixed=[{id:'sueldo',name:'IPS',payouts:[{id:'a',day:10,amount:100},{id:'b',day:20,amount:200}]}];
     s.incomes.salaryChanges=[{status:'confirmed',targetIncomeId:'sueldo',netDelta:50,date:'2026-01-01'},
         {status:'planned',targetIncomeId:'sueldo',payoutId:'b',netDelta:75,date:'2026-01-15'}];
     s.incomes.scheduled=[{id:'premio',date:'2026-01-25',amount:300,extraordinary:true}];

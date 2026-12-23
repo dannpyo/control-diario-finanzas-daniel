@@ -177,14 +177,19 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
         if(a==='plan-source'){
             const previous=s.incomes.fixed.find(i=>i.id===id);
             const payouts=previous?.payouts?.length?previous.payouts:[{day:1,amount:0}];
-            open('Fuente recurrente',fld('name','Fuente o vínculo','text',previous?.name||'','required')
+            const configured=new Set(s.incomes.fixed.filter(i=>i.status!=='cancelled').flatMap(i=>
+                (i.payouts||[]).map((p,index)=>E.recurringPayoutConcept(i,p,index))));
+            const available=Object.entries(E.recurringIncomeConcepts).filter(([key])=>key!=='guardias-privadas'&&!configured.has(key));
+            if(!previous&&!available.length)throw Error('Los cinco conceptos salariales ya están configurados');
+            open('Fuente recurrente',(previous?row('Fuente o vínculo',previous.name||previous.id)
+                :select('concept','Concepto de ingreso',available))
                 +fld('institution','Institución salarial (para retenciones de grupo)','text',previous?.institution||previous?.salaryIncomeInstitution||'')
                 +select('account','Destino por defecto',[['','Sin asignar'],...accounts()],s.incomes.defaultAccountTargets?.[id]??previous?.accountId)
                 +payouts.map((p,index)=>fld('day'+index,'Día de cobro '+(index+1),'number',p.day,'min="1" max="31" required')
                     +amount('amount'+index,'Importe por cobro '+(index+1),p.amount,true)).join(''),f=>update(n=>{
                     const source=previous?n.incomes.fixed.find(i=>i.id===id):{id:E.uid()};
-                    Object.assign(source,{name:f.name.trim(),institution:f.institution.trim()||null,accountId:f.account||null,
-                        payouts:payouts.map((p,index)=>({...p,day:+f['day'+index],amount:+f['amount'+index]}))});
+                    Object.assign(source,{name:previous?.name||E.recurringIncomeConcepts[f.concept],institution:f.institution.trim()||null,accountId:f.account||null,
+                        payouts:payouts.map((p,index)=>({...p,...(f.concept?{conceptId:f.concept}:{}),day:+f['day'+index],amount:+f['amount'+index]}))});
                     if(!previous)n.incomes.fixed.push(source);
                     (n.incomes.defaultAccountTargets??={})[source.id]=f.account||null;
                 }));
@@ -199,12 +204,14 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                 +(i.sourceId?select('defaultAccount','Destino habitual de la fuente',[['','Sin cambio'],...accounts()]):'')
                 +fld('note','Nota','text',i.note||''),f=>update(n=>{
                     if(f.status==='invoiced'&&f.invoice==='')throw Error('Indicá el importe facturado de este mes');
-                    const old=n.incomes.scheduled.find(x=>x.id===id),entry={...old,id,sourceId:i.sourceId,canonicalIncomeId:i.canonicalId===id?undefined:i.canonicalId,occurrenceMonth:i.occurrenceMonth,
+                    const matches=n.incomes.scheduled.filter(x=>x.id===id||i.aliases?.includes(x.id));
+                    const old=matches.find(x=>x.id===id)||matches.filter(x=>x.status!=='cancelled').at(-1)||matches.at(-1);
+                    const entry={...old,id:old?.id||id,conceptId:i.conceptId,sourceId:i.sourceId,canonicalIncomeId:i.canonicalId===id?undefined:i.canonicalId,occurrenceMonth:i.occurrenceMonth,
                         payoutId:i.payoutId,name:i.name,amount:Number(f.amount),invoicedAmount:opt(f.invoice),date:f.date||null,status:f.status,note:f.note,cancelledDuplicate:false};
                     if(old)Object.assign(old,entry);else n.incomes.scheduled.push(entry);
                     if(f.account)entry.accountId=f.account;
                     if(old)old.accountId=f.account||undefined;
-                    if(n.incomes.accountTargets)delete n.incomes.accountTargets[id];
+                    if(n.incomes.accountTargets)for(const key of new Set([id,...(i.aliases||[])]))delete n.incomes.accountTargets[key];
                     if(f.defaultAccount)(n.incomes.defaultAccountTargets??={})[i.sourceId]=f.defaultAccount;
                 }));
         }
