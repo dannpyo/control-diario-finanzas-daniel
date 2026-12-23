@@ -431,3 +431,5 @@ button.account-face {justify-content:stretch;transition:transform .16s,box-shado
 
 /* Los controles dinámicos permanecen disponibles para restaurar sus valores. */
 #fields [hidden] { display: none; }
+
+.daily-essential-alert { grid-column: 1 / -1; }

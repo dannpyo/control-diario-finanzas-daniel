@@ -134,7 +134,8 @@ test('mantiene déficits visibles, no incluye el ingreso futuro y conserva reser
     E.reserve(s,'protegido',180000,'Otro fondo ficticio');
     const x=spendingPosition(s,monday);
     assert.equal(x.liquidity,-11000);
-    assert.equal(x.today.amount,-11000);
+    assert.equal(x.today.amount,0);
+    assert.equal(x.today.rawMax,-11000);
     assert.equal(x.today.tone,'bad');
     assert.equal(x.next,'2026-01-12');
     assert.equal(E.balance(s),170000);
