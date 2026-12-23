@@ -207,7 +207,7 @@ export function planningUI({state,day,open,btn,fld,select,row,card,M,esc,commit,
                     const matches=n.incomes.scheduled.filter(x=>x.id===id||i.aliases?.includes(x.id));
                     const old=matches.find(x=>x.id===id)||matches.filter(x=>x.status!=='cancelled').at(-1)||matches.at(-1);
                     const entry={...old,id:old?.id||id,conceptId:i.conceptId,sourceId:i.sourceId,canonicalIncomeId:i.canonicalId===id?undefined:i.canonicalId,occurrenceMonth:i.occurrenceMonth,
-                        payoutId:i.payoutId,name:i.name,amount:Number(f.amount),invoicedAmount:opt(f.invoice),date:f.date||null,status:f.status,note:f.note,cancelledDuplicate:false};
+                        payoutId:i.payoutId,name:i.name,amount:Number(f.amount),invoicedAmount:opt(f.invoice),date:f.date||null,status:f.status,note:f.note,monthlyEstimateConfirmed:true,cancelledDuplicate:false};
                     if(old)Object.assign(old,entry);else n.incomes.scheduled.push(entry);
                     if(f.account)entry.accountId=f.account;
                     if(old)old.accountId=f.account||undefined;

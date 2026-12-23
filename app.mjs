@@ -270,6 +270,7 @@ function incomeRows(){
 function expectedIncomeView() {
     const rows=incomeRows(), list=rows.filter(i=>incomeFilter==='all'||incomeFilter==='pending'&&i.remaining>0&&i.state!=='review'||i.state===incomeFilter);
     const amounts=E.salaryBreakdown(s,rows,E.addDays(d,90));
+    const duplicates=E.possibleDuplicateMovements(s);
     const sources=s.incomes.fixed.map(i=>{
         const concepts=(i.payouts||[]).map((p,index)=>E.recurringPayoutConcept(i,p,index)).filter(Boolean);
         return row(i.name||i.id,'',concepts.map(key=>E.recurringIncomeConcepts[key]).join(' · ')||'Fuente heredada sin concepto asignado')
@@ -286,6 +287,8 @@ function expectedIncomeView() {
                 'Neto pendiente '+M(amounts.get(i.id).netRemaining)+' · acreditado '+M(amounts.get(i.id).credited)):'')
             +'<div class="actions">'+btn('Editar este mes','plan-income',i.id)
             +(i.review?btn('Conciliar previsión','income-review',i.id):'')
+            +duplicates.filter(p=>i.receiptIds.includes(p.first.id)||i.receiptIds.includes(p.second.id))
+                .map(p=>btn('Revisar cobros duplicados','movement-duplicate',p.id)).join('')
             +(i.remaining&&!i.review?btn('Confirmar cobro','receive',i.id)+btn('Cambiar destino','income-target',i.id):'')
             +((!['cancelled','review'].includes(i.state)||i.review===awaitingReceipt)?btn('Vincular ingreso registrado','income-link',i.id):'')
             +'</div>').join(''):'<p>Sin ingresos para este filtro.</p>')
